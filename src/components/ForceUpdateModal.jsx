@@ -34,7 +34,7 @@ const ForceUpdateModal = ({ reason, config, onRecheck }) => {
   }
 
   const handleDownload = () => {
-    const url = config?.apkDownloadUrl || 'https://cn-spartan.vercel.app/cinespartan.apk';
+    const url = config?.apkDownloadUrl || 'https://cn-spartan.vercel.app/downloads/CineSpartan.apk';
     window.open(url, '_system');
   };
 

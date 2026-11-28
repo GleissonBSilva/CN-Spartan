@@ -327,6 +327,20 @@ export default function AuthModal({ isOpen, onClose }) {
 
         const newUserId = supaData?.user?.id || `usr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
+        // Registra formalmente na tabela signup_requests para aprovação centralizada no Painel Admin
+        try {
+          await supabase.from('signup_requests').insert({
+            email: cleanEmail,
+            full_name: cleanName,
+            phone: cleanPhone,
+            password_hash_or_temp: password,
+            plan_id: chosenPlanName,
+            status: 'pending'
+          });
+        } catch (eReq) {
+          console.warn('[AuthModal] Falha ao gravar signup_request:', eReq);
+        }
+
         // Persiste o novo perfil diretamente no banco do Supabase se o usuário foi autenticado
         if (supaData?.user?.id) {
           try {
@@ -687,9 +701,9 @@ export default function AuthModal({ isOpen, onClose }) {
                     <div className="w-16 h-16 rounded-2xl bg-yellow-500/20 border border-yellow-500/40 text-yellow-400 text-3xl flex items-center justify-center mb-1 shadow-lg shadow-yellow-950/60 animate-pulse">
                       <FaClock />
                     </div>
-                    <h2 className="text-white font-black text-xl">Cadastro em Análise!</h2>
+                    <h2 className="text-white font-black text-xl">Solicitação enviada!</h2>
                     <p className="text-gray-300 text-xs sm:text-sm">
-                      Olá, <strong className="text-white">{name || email}</strong>! Seu cadastro foi recebido com sucesso. Para sua segurança e controle de qualidade, sua conta está aguardando liberação do Administrador.
+                      Olá, <strong className="text-white">{name || email}</strong>! Solicitação enviada! Aguarde a liberação do administrador para ter acesso total ao catálogo.
                     </p>
                     <div className="w-full bg-white/5 border border-white/10 rounded-xl p-3 my-2 text-xs text-left text-gray-300 space-y-1">
                       <div><span className="text-gray-400">E-mail:</span> <strong className="text-white">{email}</strong></div>

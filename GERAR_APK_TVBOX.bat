@@ -31,12 +31,17 @@ if errorlevel 1 (
 )
 cd ..
 
-echo [4/4] Copiando APK para public\cinespartan.apk e cinespartan.apk...
+echo [4/4] Copiando APK para public\downloads\CineSpartan.apk, public\cinespartan.apk e raiz...
+if not exist "public\downloads" mkdir "public\downloads"
+copy /Y "%TEMP%\cinespartan-gradle-build\app\outputs\apk\debug\app-debug.apk" "public\downloads\CineSpartan.apk"
 copy /Y "%TEMP%\cinespartan-gradle-build\app\outputs\apk\debug\app-debug.apk" "public\cinespartan.apk"
 copy /Y "%TEMP%\cinespartan-gradle-build\app\outputs\apk\debug\app-debug.apk" "cinespartan.apk"
 
 echo ===================================================
 echo   APK GERADO COM SUCESSO!
-echo   Local: public\cinespartan.apk
+echo   Locais:
+echo   - public\downloads\CineSpartan.apk
+echo   - public\cinespartan.apk
+echo   - cinespartan.apk
 echo ===================================================
 pause

@@ -22,8 +22,8 @@ export default function DownloadAppModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   const downloadUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/cinespartan.apk`
-    : 'https://cn-spartan.vercel.app/cinespartan.apk';
+    ? `${window.location.origin}/downloads/CineSpartan.apk`
+    : 'https://cn-spartan.vercel.app/downloads/CineSpartan.apk';
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(downloadUrl);
@@ -134,8 +134,8 @@ export default function DownloadAppModal({ isOpen, onClose }) {
               </div>
 
               <a
-                href="/cinespartan.apk"
-                download="cinespartan.apk"
+                href="/downloads/CineSpartan.apk"
+                download="CineSpartan.apk"
                 className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95"
               >
                 <FaDownload className="text-xs" />
@@ -169,6 +169,28 @@ export default function DownloadAppModal({ isOpen, onClose }) {
         {/* Conteúdo da Tab: TV Box / Fire Stick */}
         {activeTab === 'tvbox' && (
           <div className="space-y-4 animate-fadeIn">
+            {/* Download Direto APK TV Box */}
+            <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-3 text-left">
+                <div className="w-12 h-12 rounded-xl bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+                  <FaTv className="text-2xl" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-white text-sm sm:text-base">CineSpartan APK TV Box</h4>
+                  <p className="text-xs text-gray-400">Android 5.1+ • Otimizado para Controle Remoto</p>
+                </div>
+              </div>
+
+              <a
+                href="/downloads/CineSpartan.apk"
+                download="CineSpartan.apk"
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95 shrink-0"
+              >
+                <FaDownload className="text-xs" />
+                <span>Baixar APK TV Box</span>
+              </a>
+            </div>
+
             <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 text-left">
               <div className="flex items-center gap-2 mb-2">
                 <span className="w-7 h-7 rounded-lg bg-red-600/20 text-red-400 flex items-center justify-center font-black text-xs border border-red-500/30">
@@ -222,9 +244,38 @@ export default function DownloadAppModal({ isOpen, onClose }) {
           </div>
         )}
 
-        {/* Conteúdo da Tab: Smart TV (Samsung / LG / Roku) */}
+        {/* Conteúdo da Tab: Smart TV (Android TV / Samsung / LG / Roku) */}
         {activeTab === 'smarttv' && (
           <div className="space-y-3.5 animate-fadeIn text-left">
+            {/* Opção Principal: Download APK Android TV / Google TV */}
+            <div className="p-4 rounded-2xl bg-white/[0.04] border border-red-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg shadow-red-950/20">
+              <div className="flex items-center gap-3 text-left">
+                <div className="w-12 h-12 rounded-xl bg-red-600/20 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+                  <BiTv className="text-2xl text-red-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 text-[10px] font-black uppercase tracking-wider border border-red-500/30">
+                      Android TV / Google TV
+                    </span>
+                    <span className="text-xs font-bold text-white">Smart TVs Compatíveis</span>
+                  </div>
+                  <p className="text-xs text-gray-300">
+                    Instale direto na sua TV (Sony, TCL, Philips, Philco Android) ou envie via Pen Drive / Downloader.
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href="/downloads/CineSpartan.apk"
+                download="CineSpartan.apk"
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95 shrink-0"
+              >
+                <FaDownload className="text-xs" />
+                <span>Baixar APK Smart TV</span>
+              </a>
+            </div>
+
             {/* Opção 1: Navegador da TV */}
             <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10">
               <div className="flex items-center gap-2 mb-1.5">

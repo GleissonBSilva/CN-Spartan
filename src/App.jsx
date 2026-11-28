@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BrowserRouter as Router, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
+import { HashRouter as Router, Route, Routes, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { Analytics } from '@vercel/analytics/react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
@@ -97,6 +97,7 @@ function App() {
       <Routes>
         <Route path="/admin" element={<AdminDashboard defaultTab="overview" />} />
         <Route path="/admin/users" element={<AdminDashboard defaultTab="users" />} />
+        <Route path="/admin/requests" element={<AdminDashboard defaultTab="requests" />} />
         <Route path="/admin/finance" element={<AdminDashboard defaultTab="finance" />} />
         <Route path="/admin/plans" element={<AdminDashboard defaultTab="plans" />} />
         <Route path="/admin/security" element={<AdminDashboard defaultTab="security" />} />
@@ -125,6 +126,8 @@ function App() {
           <Route path="/movie/:slug" element={<MovieDetails />} />
           <Route path="/tv/:slug" element={<TvDetails />} />
         </Route>
+        {/* Fallback route to prevent blank screen in WebViews / file:// / unknown paths */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Analytics />
       <SpeedInsights />

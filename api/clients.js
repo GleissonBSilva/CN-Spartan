@@ -3,10 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createClient } from '@supabase/supabase-js';
+
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://arckidvhfsffumowjarn.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_L8j30Fn2CUE0OTJgsh3Ipg_IfHZrNFd';
 
 const SEED_PROFILES = [
   {
-    id: 'mock-1',
+    id: 'master-admin-gleisson',
     email: 'gleisson1984@gmail.com',
     full_name: 'Gleisson Silva (Master Admin)',
     whatsapp: '(92) 99374-6740',
@@ -16,7 +20,7 @@ const SEED_PROFILES = [
     max_screens: 5,
     is_trial: false,
     trial_used: true,
-    expires_at: '2027-12-31T23:59:59.000Z',
+    expires_at: '2028-12-31T23:59:59.000Z',
     created_at: '2026-11-01T10:00:00.000Z'
   }
 ];
@@ -25,7 +29,7 @@ const TMP_DIR = os.tmpdir();
 const PROFILES_FILE = path.join(TMP_DIR, 'spartan_clients.json');
 const DELETED_FILE = path.join(TMP_DIR, 'spartan_deleted.json');
 
-const BANNED_MOCKS = ['mock-2', 'mock-3', 'carlos.spartan@gmail.com', 'mariana.costa@hotmail.com'];
+const BANNED_MOCKS = ['mock-1', 'mock-2', 'mock-3', 'carlos.spartan@gmail.com', 'mariana.costa@hotmail.com'];
 
 let memoryProfiles = [...SEED_PROFILES];
 let deletedAccounts = [...BANNED_MOCKS];
@@ -117,6 +121,28 @@ export default async function handler(req, res) {
 
   // 1. GET: Retorna perfis e contas deletadas/revogadas
   if (req.method === 'GET') {
+    // Tenta enriquecer com dados reais do Supabase profiles
+    try {
+      const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
+      const { data: supaProfiles } = await supabase
+        .from('profiles')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (Array.isArray(supaProfiles) && supaProfiles.length > 0) {
+        for (const sp of supaProfiles) {
+          const idx = memoryProfiles.findIndex(m => m.id === sp.id || (sp.email && m.email?.toLowerCase() === sp.email.toLowerCase()));
+          if (idx >= 0) {
+            memoryProfiles[idx] = { ...memoryProfiles[idx], ...sp };
+          } else {
+            memoryProfiles.push(sp);
+          }
+        }
+      }
+    } catch (errDb) {
+      console.warn('[api/clients] Aviso ao consultar Supabase:', errDb?.message);
+    }
+
     // Purga deletados da lista ativa
     memoryProfiles = memoryProfiles.filter(p => {
       const idMatch = p.id && deletedAccounts.includes(p.id);

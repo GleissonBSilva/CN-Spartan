@@ -116,35 +116,10 @@ const DEFAULT_SECURITY_CONFIG: AppSecurityConfig = {
 };
 
 // Lançamentos e Cobranças padrão do sistema (Total Faturado e Conciliado)
-const INITIAL_PIX_CHARGES: PixCharge[] = [
-  {
-    id: 'pix-1',
-    hash: 'PIX-8F92A-4B2E-99F0',
-    customerName: 'Gleisson Silva (Master Admin)',
-    customerEmail: 'gleisson1984@gmail.com',
-    customerWhatsapp: '92993746740',
-    amount: 119.9,
-    method: 'Pix Instantâneo',
-    dueDate: new Date().toLocaleDateString('pt-BR'),
-    status: 'liquidado',
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: 'pay-2',
-    hash: 'CARD-4C19A-88D1-33B2',
-    customerName: 'GS Robotic (Cliente PRO)',
-    customerEmail: 'gsroboticmania@gmail.com',
-    customerWhatsapp: '92993746740',
-    amount: 59.9,
-    method: 'Cartão de Crédito',
-    dueDate: new Date().toLocaleDateString('pt-BR'),
-    status: 'liquidado',
-    createdAt: new Date().toISOString(),
-  },
-];
+const INITIAL_PIX_CHARGES: PixCharge[] = [];
 
 interface AdminDashboardProps {
-  defaultTab?: 'overview' | 'users' | 'finance' | 'plans' | 'security';
+  defaultTab?: 'overview' | 'users' | 'requests' | 'finance' | 'plans' | 'security';
 }
 
 export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboardProps) {
@@ -154,6 +129,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
   // Determina a aba ativa pela URL ou prop
   const activeTab = useMemo(() => {
+    if (location.pathname.includes('/requests')) return 'requests';
     if (location.pathname.includes('/users')) return 'users';
     if (location.pathname.includes('/finance')) return 'finance';
     if (location.pathname.includes('/plans')) return 'plans';
@@ -161,7 +137,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     return defaultTab;
   }, [location.pathname, defaultTab]);
 
-  const setActiveTab = (tab: 'overview' | 'users' | 'finance' | 'plans' | 'security') => {
+  const setActiveTab = (tab: 'overview' | 'users' | 'requests' | 'finance' | 'plans' | 'security') => {
     if (tab === 'overview') navigate('/admin');
     else navigate(`/admin/${tab}`);
   };
@@ -176,21 +152,24 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  // Solicitações de Cadastro Pendentes (signup_requests)
+  const [signupRequests, setSignupRequests] = useState<Array<{
+    id: string;
+    full_name?: string;
+    email: string;
+    phone?: string;
+    password_hash_or_temp?: string;
+    plan_id?: string;
+    status: 'pending' | 'approved' | 'rejected';
+    created_at: string;
+  }>>([]);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [approvingRequestId, setApprovingRequestId] = useState<string | null>(null);
+
   // Lista Anti-Fraude de Testes Utilizados (permanente)
   const [usedTrials, setUsedTrials] = useState<Array<{ id: string; email: string; whatsapp?: string; claimed_at: string; trial_days: number; notes?: string }>>(() => {
     const saved = localStorage.getItem('spartan_used_trials');
-    return saved
-      ? JSON.parse(saved)
-      : [
-          {
-            id: 'trial-seed-1',
-            email: 'cliente.antigo@gmail.com',
-            whatsapp: '92988112233',
-            claimed_at: '2026-11-02',
-            trial_days: 3,
-            notes: 'Teste grátis utilizado e expirado',
-          },
-        ];
+    return saved ? JSON.parse(saved) : [];
   });
   const [trialsModalOpen, setTrialsModalOpen] = useState(false);
 
@@ -337,11 +316,16 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       .then((remote) => {
         if (remote) {
           setSecurityConfig((prev) => {
+            const isRemoteDefault = remote.minVersion === '1.0.0' && (!remote.blockedIps || remote.blockedIps.length === 0) && !remote.maintenanceMode && !remote.forceUpdate;
+            const hasCustom = prev.maintenanceMode || (prev.blockedIps && prev.blockedIps.length > 0) || prev.forceUpdate;
+            if (isRemoteDefault && hasCustom) {
+              return prev;
+            }
             const merged = {
               ...prev,
               ...remote,
-              blockedIps: Array.isArray(remote.blockedIps) ? remote.blockedIps : (prev.blockedIps || []),
-              blockedDevices: Array.isArray(remote.blockedDevices) ? remote.blockedDevices : (prev.blockedDevices || []),
+              blockedIps: Array.isArray(remote.blockedIps) && remote.blockedIps.length > 0 ? remote.blockedIps : (prev.blockedIps || []),
+              blockedDevices: Array.isArray(remote.blockedDevices) && remote.blockedDevices.length > 0 ? remote.blockedDevices : (prev.blockedDevices || []),
             };
             try {
               localStorage.setItem('spartan_app_config', JSON.stringify(merged));
@@ -440,13 +424,19 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       setSecurityConfig(cleanConfig);
       localStorage.setItem('spartan_app_config', JSON.stringify(cleanConfig));
 
+      let supaErrMessage = '';
       try {
-        await supabase.from('system_settings').upsert({
+        const { error: supaErr } = await supabase.from('system_settings').upsert({
           key: 'app_security_config',
           value: cleanConfig as any,
           updated_at: new Date().toISOString(),
         });
-      } catch {}
+        if (supaErr) {
+          supaErrMessage = supaErr.message;
+        }
+      } catch (errDb: any) {
+        supaErrMessage = errDb?.message || String(errDb);
+      }
 
       try {
         await fetchApi('/api/app-config', {
@@ -456,10 +446,17 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         }).catch(() => {});
       } catch {}
 
-      setNotification({
-        type: 'success',
-        message: toastMsg || 'Controle Web/APK e configurações de segurança salvas com sucesso!',
-      });
+      if (supaErrMessage) {
+        setNotification({
+          type: 'error',
+          message: `Salvo localmente, mas houve erro no Supabase: ${supaErrMessage}. Execute CORRIGIR_SUPABASE.sql no banco.`,
+        });
+      } else {
+        setNotification({
+          type: 'success',
+          message: toastMsg || 'Controle Web/APK e configurações de segurança salvas no Supabase com sucesso!',
+        });
+      }
     } catch {
       setNotification({
         type: 'error',
@@ -672,20 +669,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         return idMatch || emailMatch;
       };
 
-      const fallbackMocks: Profile[] = [
-        {
-          id: 'mock-1',
-          email: 'gleisson1984@gmail.com',
-          full_name: 'Gleisson Silva (Master Admin)',
-          whatsapp: '(92) 99374-6740',
-          role: 'admin',
-          status: 'ativo',
-          plan_name: 'SPARTAN BUSINESS',
-          expires_at: new Date(Date.now() + 365 * 86400000).toISOString(),
-          max_screens: 5,
-          created_at: new Date().toISOString(),
-        },
-      ];
+      const fallbackMocks: Profile[] = [];
 
       let data: any = null;
       let error: any = null;
@@ -802,11 +786,73 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     }
   }, [saveProfilesRegistry, persistProfileToSupabase]);
 
+  // Carrega a lista de solicitações pendentes de cadastro (signup_requests)
+  const loadSignupRequests = useCallback(async () => {
+    setLoadingRequests(true);
+    try {
+      const { data, error } = await supabase
+        .from('signup_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (!error && Array.isArray(data)) {
+        setSignupRequests(data as any);
+      }
+    } catch (e) {
+      console.warn('Erro ao carregar solicitações de cadastro:', e);
+    } finally {
+      setLoadingRequests(false);
+    }
+  }, []);
+
+  // Aprova uma solicitação de cadastro pelo Admin e cria o cliente real no Auth / profiles
+  const handleApproveRequest = async (reqItem: any) => {
+    setApprovingRequestId(reqItem.id);
+    try {
+      const response = await fetchApi('/api/admin-create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: reqItem.email,
+          password: reqItem.password_hash_or_temp,
+          full_name: reqItem.full_name,
+          whatsapp: reqItem.phone,
+          plan_name: reqItem.plan_id || 'SPARTAN PRO',
+          max_screens: 2,
+          days: trialConfig.enabled ? (trialConfig.days || 3) : 30,
+          is_trial: trialConfig.enabled,
+          requestId: reqItem.id
+        })
+      });
+      const result = await response.json();
+      if (!response.ok || result.error) {
+        setNotification({
+          type: 'error',
+          message: `Erro ao aprovar solicitação: ${result.error || 'Falha no servidor'}`
+        });
+        return;
+      }
+      setNotification({
+        type: 'success',
+        message: `Cliente ${reqItem.email} aprovado e ativado com sucesso!`
+      });
+      await loadSignupRequests();
+      await loadProfiles();
+    } catch (err: any) {
+      setNotification({
+        type: 'error',
+        message: `Falha na aprovação: ${err.message || String(err)}`
+      });
+    } finally {
+      setApprovingRequestId(null);
+    }
+  };
+
   useEffect(() => {
     if (isAdmin) {
       loadProfiles();
+      loadSignupRequests();
     }
-  }, [isAdmin, loadProfiles]);
+  }, [isAdmin, loadProfiles, loadSignupRequests]);
 
   // Monitora novos cadastros, cobranças Pix e bloqueia automaticamente clientes cujo teste acabou
   useEffect(() => {
@@ -1402,102 +1448,47 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     if (!newUserData.email.trim()) return;
     setCreatingUser(true);
     try {
-      const dummyId = typeof crypto !== 'undefined' && crypto.randomUUID 
-        ? crypto.randomUUID() 
-        : '00000000-0000-4000-8000-' + Math.random().toString(16).substring(2, 14).padEnd(12, '0');
-      const expiry = new Date();
-      expiry.setDate(expiry.getDate() + newUserData.days);
-
-      const newProf: Profile = {
-        id: dummyId,
-        email: newUserData.email.trim().toLowerCase(),
-        full_name: newUserData.name.trim() || undefined,
-        whatsapp: newUserData.whatsapp.trim() || undefined,
-        role: 'client',
-        status: 'ativo',
-        plan_name: newUserData.plan,
-        is_trial: trialConfig.enabled && newUserData.days <= (trialConfig.days || 7),
-        trial_used: true,
-        max_screens: Number(newUserData.screens),
-        expires_at: expiry.toISOString(),
-        created_at: new Date().toISOString(),
-      };
-
-      // Sincroniza na nuvem para unificar com todos os aparelhos
-      try {
-        fetchApi('/api/clients', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newProf)
-        }).catch(() => {});
-      } catch {}
-
-      // Tenta salvar diretamente no Supabase com colunas válidas
-      try {
-        await supabase.from('profiles').upsert([
-          {
-            id: dummyId,
-            email: newProf.email,
-            full_name: newProf.full_name,
-            whatsapp: newProf.whatsapp,
-            role: newProf.role,
-            status: newProf.status,
-            plan_name: newProf.plan_name,
-            max_screens: newProf.max_screens,
-            expires_at: newProf.expires_at,
-          },
-        ]);
-      } catch {
-        try {
-          await supabase.from('profiles').upsert([
-            {
-              id: dummyId,
-              email: newProf.email,
-              role: newProf.role,
-              status: newProf.status,
-              plan_name: newProf.plan_name,
-              max_screens: newProf.max_screens,
-              expires_at: newProf.expires_at,
-            },
-          ]);
-        } catch {
-          // Fallback local
-        }
+      const res = await fetchApi('/api/admin-create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: newUserData.email.trim().toLowerCase(),
+          full_name: newUserData.name.trim() || undefined,
+          whatsapp: newUserData.whatsapp.trim() || undefined,
+          plan_name: newUserData.plan,
+          max_screens: Number(newUserData.screens),
+          days: Number(newUserData.days),
+          is_trial: trialConfig.enabled && newUserData.days <= (trialConfig.days || 7)
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        setNotification({
+          type: 'error',
+          message: `Erro ao cadastrar cliente: ${json.error || 'Falha no servidor'}`
+        });
+        return;
       }
 
-      // Se foi criado como cliente pago (dias > dias de teste), registra a transação financeira no Supabase e na nuvem
-      if (!newProf.is_trial) {
-        const foundPlanObj = plans.find((pl) => pl.name.toUpperCase() === newProf.plan_name?.toUpperCase());
-        const planAmount = foundPlanObj?.monthlyPrice || 59.9;
-        const newPaidCharge: PixCharge = {
-          id: 'pay-' + Date.now(),
-          hash: 'PAY-' + Math.random().toString(36).substring(2, 7).toUpperCase() + '-' + Math.random().toString(36).substring(2, 6).toUpperCase(),
-          customerName: newProf.full_name || newProf.email.split('@')[0],
-          customerEmail: newProf.email,
-          customerWhatsapp: newProf.whatsapp,
-          amount: planAmount,
-          method: `Ativação (${newProf.plan_name})`,
-          dueDate: new Date().toLocaleDateString('pt-BR'),
-          status: 'liquidado',
-          createdAt: new Date().toISOString(),
-        };
-        setPixCharges((prev) => {
-          const updated = [newPaidCharge, ...prev];
-          saveFinancialCharges(updated);
-          return updated;
+      if (json.supabaseError) {
+        setNotification({
+          type: 'error',
+          message: `Salvo com aviso Supabase: ${json.supabaseError}. Rode CORRIGIR_SUPABASE.sql no SQL Editor se ainda não executou.`
+        });
+      } else {
+        setNotification({
+          type: 'success',
+          message: `Novo cliente ${newUserData.email} cadastrado e salvo com sucesso!`
         });
       }
 
-      setProfiles((prev) => {
-        const next = [newProf, ...prev];
-        saveProfilesRegistry(next);
-        return next;
-      });
       setNewUserModalOpen(false);
       setNewUserData({ name: '', email: '', whatsapp: '', plan: 'SPARTAN PRO', screens: 2, days: 30 });
+      await loadProfiles();
+    } catch (err: any) {
       setNotification({
-        type: 'success',
-        message: `Novo cliente ${newProf.email} cadastrado com sucesso!`,
+        type: 'error',
+        message: `Erro de rede ou servidor: ${err.message || String(err)}`
       });
     } finally {
       setCreatingUser(false);
@@ -1522,17 +1513,34 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         }).catch(() => {});
       } catch {}
 
-      // 2. Persiste no Supabase system_settings se disponível
+      // 2. Persiste no Supabase system_settings
+      let supaErrMessage = '';
       try {
-        await supabase.from('system_settings').upsert({
+        const { error: supaErr } = await supabase.from('system_settings').upsert({
           key: 'plans_config',
           value: safePlans as any,
           updated_at: new Date().toISOString(),
         });
-      } catch {}
+        if (supaErr) supaErrMessage = supaErr.message;
+      } catch (e: any) {
+        supaErrMessage = e?.message || String(e);
+      }
+
+      if (supaErrMessage) {
+        setNotification({
+          type: 'error',
+          message: `Aviso: Salvo localmente, mas falhou no Supabase: ${supaErrMessage}. Execute CORRIGIR_SUPABASE.sql no banco.`,
+        });
+      } else {
+        setNotification({
+          type: 'success',
+          message: 'Regras e preços do plano atualizados com sucesso e propagados para os clientes!',
+        });
+      }
+    } catch (err: any) {
       setNotification({
-        type: 'success',
-        message: 'Regras e preços do plano atualizados com sucesso e propagados para os clientes!',
+        type: 'error',
+        message: `Erro ao salvar plano: ${err?.message || 'Falha desconhecida'}`,
       });
     } finally {
       setSavingPlanId(null);
@@ -2547,6 +2555,22 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
               <span>Clientes & Assinantes</span>
             </button>
             <button
+              onClick={() => setActiveTab('requests')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
+                activeTab === 'requests'
+                  ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <FaClock />
+              <span>Solicitações Pendentes</span>
+              {signupRequests.filter((r) => r.status === 'pending').length > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] bg-yellow-500 text-black font-black rounded-full animate-pulse">
+                  {signupRequests.filter((r) => r.status === 'pending').length}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => setActiveTab('finance')}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
                 activeTab === 'finance'
@@ -2595,8 +2619,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
               {/* Card 0: Aguardando Aprovação */}
               <div
                 onClick={() => {
-                  setActiveTab('users');
-                  setStatusFilter('pendente');
+                  setActiveTab('requests');
                 }}
                 className={`border rounded-2xl p-5 shadow-lg relative overflow-hidden group cursor-pointer transition ${
                   dashboardStats.pendingCount > 0
@@ -2871,6 +2894,129 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================================
+            ABA: SOLICITAÇÕES PENDENTES DE CADASTRO (/admin/requests)
+           ========================================================================= */}
+        {activeTab === 'requests' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <FaClock className="text-yellow-400" />
+                  Solicitações de Cadastro (APK & Web)
+                </h2>
+                <p className="text-xs text-gray-400">
+                  Cadastros realizados por clientes que aguardam aprovação manual do Administrador
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <button
+                  onClick={() => loadSignupRequests()}
+                  disabled={loadingRequests}
+                  className="px-3.5 py-2 bg-white/5 hover:bg-white/10 text-white rounded-xl text-xs font-semibold flex items-center gap-2 border border-white/10 transition"
+                >
+                  <FaSyncAlt className={loadingRequests ? 'animate-spin' : ''} />
+                  <span>Atualizar Lista</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Tabela de Solicitações */}
+            <div className="bg-[#12121c] border border-purple-900/30 rounded-2xl p-5 shadow-xl">
+              {signupRequests.length === 0 ? (
+                <div className="py-12 text-center text-gray-400">
+                  <FaCheckCircle className="text-emerald-400 text-3xl mx-auto mb-3" />
+                  <p className="text-sm font-bold text-white">Nenhuma solicitação pendente no momento</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Quando um cliente novo preencher o formulário no APK ou Web, ele aparecerá aqui para aprovação com 1 clique.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-gray-400 uppercase text-[10px] tracking-wider">
+                        <th className="py-3 px-3">Cliente / E-mail</th>
+                        <th className="py-3 px-3">WhatsApp</th>
+                        <th className="py-3 px-3">Plano</th>
+                        <th className="py-3 px-3">Data</th>
+                        <th className="py-3 px-3">Status</th>
+                        <th className="py-3 px-3 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/60">
+                      {signupRequests.map((reqItem) => (
+                        <tr key={reqItem.id} className="hover:bg-white/5 transition">
+                          <td className="py-3 px-3 font-semibold text-white">
+                            <div>{reqItem.full_name || 'Sem nome'}</div>
+                            <div className="text-[11px] text-purple-300 font-mono">{reqItem.email}</div>
+                          </td>
+                          <td className="py-3 px-3 text-gray-300">
+                            {reqItem.phone ? (
+                              <a
+                                href={`https://wa.me/55${reqItem.phone.replace(/\D/g, '')}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-400 hover:underline flex items-center gap-1 font-mono"
+                              >
+                                <FaWhatsapp /> {reqItem.phone}
+                              </a>
+                            ) : (
+                              <span className="text-gray-500">-</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold">
+                              {reqItem.plan_id || 'SPARTAN PRO'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-gray-400">
+                            {new Date(reqItem.created_at).toLocaleDateString('pt-BR')}
+                          </td>
+                          <td className="py-3 px-3">
+                            {reqItem.status === 'pending' ? (
+                              <span className="px-2 py-0.5 rounded-full bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 font-bold">
+                                Pendente
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold">
+                                Aprovado
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            {reqItem.status === 'pending' ? (
+                              <button
+                                onClick={() => handleApproveRequest(reqItem)}
+                                disabled={approvingRequestId === reqItem.id}
+                                className="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-bold rounded-xl text-xs shadow-md shadow-emerald-950/40 transition flex items-center gap-1.5 ml-auto disabled:opacity-50"
+                              >
+                                {approvingRequestId === reqItem.id ? (
+                                  <>
+                                    <FaSyncAlt className="animate-spin text-xs" />
+                                    <span>Aprovando...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FaCheck className="text-xs" />
+                                    <span>Aprovar & Liberar Acesso</span>
+                                  </>
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-gray-500 font-medium">Acesso Liberado</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}

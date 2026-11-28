@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import legacy from '@vitejs/plugin-legacy'
 import { Readable } from 'node:stream'
 
 // Lightweight Proxy Plugin for live HLS streams without CORS
@@ -182,6 +183,21 @@ function apiServerlessPlugin() {
             const { default: checkServersHandler } = await import('./api/check-servers.js');
             return await checkServersHandler(req, res);
           }
+          if (url.pathname === '/api/admin-create-user' || url.pathname === '/api/admin-create-user.js') {
+            req.query = Object.fromEntries(url.searchParams.entries());
+            if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+              let body = '';
+              for await (const chunk of req) body += chunk;
+              try { req.body = body ? JSON.parse(body) : {}; } catch { req.body = {}; }
+            }
+            res.status = (code) => { res.statusCode = code; return res; };
+            res.json = (data) => {
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify(data));
+            };
+            const { default: adminCreateUserHandler } = await import('./api/admin-create-user.js');
+            return await adminCreateUserHandler(req, res);
+          }
         } catch (err) {
           console.error('[API Middleware Error]:', err);
         }
@@ -193,7 +209,16 @@ function apiServerlessPlugin() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), streamProxyPlugin(), apiServerlessPlugin()],
+  base: './',
+  plugins: [
+    react(),
+    legacy({
+      targets: ['chrome >= 58', 'android >= 7'],
+      additionalLegacyPolyfills: ['regenerator-runtime/runtime'],
+    }),
+    streamProxyPlugin(),
+    apiServerlessPlugin(),
+  ],
   build: {
     target: ['es2017', 'chrome64'],
     rollupOptions: {
