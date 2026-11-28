@@ -249,17 +249,56 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
   });
   const [savingTrialConfig, setSavingTrialConfig] = useState(false);
 
-  // Sincroniza configuração de Trial local
-  useEffect(() => {
-    const savedDays = localStorage.getItem('spartan_trial_days');
-    const savedEnabled = localStorage.getItem('spartan_trial_enabled');
-    if (savedDays || savedEnabled !== null) {
-      setTrialConfig({
-        enabled: savedEnabled !== null ? savedEnabled === 'true' : true,
-        days: savedDays ? parseInt(savedDays, 10) : 3,
-      });
+  // Carrega as configurações ativas de planos e teste grátis diretamente do Supabase
+  const loadPlansAndTrialFromSupabase = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('system_settings')
+        .select('key, value, updated_at')
+        .in('key', ['plans_config', 'trial_config']);
+
+      if (error) {
+        console.error('[Admin] Erro ao carregar planos/trial do Supabase:', error.message);
+        return;
+      }
+
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          const val = row.value as any;
+          if (!val) continue;
+
+          if (row.key === 'plans_config' && Array.isArray(val) && val.length > 0) {
+            const safe = ensureFounderPlan(val);
+            setPlans(safe);
+            savePlansConfig(safe);
+            localStorage.setItem('spartan_plans_saved_at', row.updated_at || new Date().toISOString());
+          } else if (row.key === 'trial_config' && typeof val === 'object') {
+            const days = typeof val.trial_days === 'number' ? val.trial_days : (typeof val.days === 'number' ? val.days : 3);
+            const enabled = typeof val.enabled === 'boolean' ? val.enabled : true;
+            setTrialConfig({ days, enabled });
+            try {
+              localStorage.setItem('spartan_trial_days', String(days));
+              localStorage.setItem('spartan_trial_enabled', String(enabled));
+            } catch {}
+          }
+        }
+      }
+    } catch (err: any) {
+      console.error('[Admin] Falha ao carregar configurações do Supabase:', err);
     }
   }, []);
+
+  // Carrega configurações do Supabase imediatamente ao montar o componente
+  useEffect(() => {
+    loadPlansAndTrialFromSupabase();
+  }, [loadPlansAndTrialFromSupabase]);
+
+  // Recarrega sempre que o administrador clicar na aba Planos & Preços
+  useEffect(() => {
+    if (activeTab === 'plans') {
+      loadPlansAndTrialFromSupabase();
+    }
+  }, [activeTab, loadPlansAndTrialFromSupabase]);
 
   // Modal Novo Cliente
   const [newUserModalOpen, setNewUserModalOpen] = useState(false);
@@ -340,14 +379,6 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
             } catch {}
           }
 
-          if (Array.isArray(remote.plansConfig) && remote.plansConfig.length > 0) {
-            const hasLocalSaved = localStorage.getItem('spartan_plans_saved_at');
-            const safePlans = ensureFounderPlan(remote.plansConfig);
-            if (!hasLocalSaved) {
-              setPlans(safePlans);
-              savePlansConfig(safePlans);
-            }
-          }
 
           if (Array.isArray(remote.financialCharges) && remote.financialCharges.length > 0) {
             setPixCharges(remote.financialCharges);
@@ -1549,8 +1580,10 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
           key: 'plans_config',
           value: safePlans as any,
           updated_at: new Date().toISOString(),
-        });
-        if (supaErr) supaErrMessage = supaErr.message;
+        }, { onConflict: 'key' });
+        if (supaErr) {
+          supaErrMessage = `${supaErr.message} (Código: ${supaErr.code || 'N/A'})`;
+        }
       } catch (e: any) {
         supaErrMessage = e?.message || String(e);
       }
@@ -1558,14 +1591,16 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       if (supaErrMessage) {
         setNotification({
           type: 'error',
-          message: `Aviso: Salvo localmente, mas falhou no Supabase: ${supaErrMessage}. Execute CORRIGIR_SUPABASE.sql no banco.`,
+          message: `Erro ao salvar plano no Supabase: ${supaErrMessage}. Execute FIX_SYNC_ADMIN.sql no banco.`,
         });
-      } else {
-        setNotification({
-          type: 'success',
-          message: 'Regras e preços do plano atualizados com sucesso e propagados para os clientes!',
-        });
+        return;
       }
+
+      setNotification({
+        type: 'success',
+        message: 'Regras, preços e visibilidade do plano salvos no Supabase com sucesso!',
+      });
+      await loadPlansAndTrialFromSupabase();
     } catch (err: any) {
       setNotification({
         type: 'error',
@@ -1823,9 +1858,9 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
           key: 'trial_config',
           value: { trial_days: days, enabled, days } as any,
           updated_at: new Date().toISOString(),
-        });
+        }, { onConflict: 'key' });
         if (supaErr) {
-          supaErrMessage = supaErr.message;
+          supaErrMessage = `${supaErr.message} (Código: ${supaErr.code || 'N/A'})`;
         }
       } catch (errDb: any) {
         supaErrMessage = errDb?.message || String(errDb);
@@ -1834,16 +1869,18 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       if (supaErrMessage) {
         setNotification({
           type: 'error',
-          message: `Salvo localmente, mas houve erro no Supabase: ${supaErrMessage}. Execute FIX_SYNC_ADMIN.sql no banco.`,
+          message: `Erro ao salvar Teste Grátis no Supabase: ${supaErrMessage}. Execute FIX_SYNC_ADMIN.sql no banco.`,
         });
-      } else {
-        setNotification({
-          type: 'success',
-          message: enabled
-            ? `Período de Teste Grátis atualizado para ${days} dias com sucesso e salvo no Supabase!`
-            : 'Teste Grátis desativado com sucesso e salvo no Supabase!',
-        });
+        return;
       }
+
+      setNotification({
+        type: 'success',
+        message: enabled
+          ? `Período de Teste Grátis atualizado para ${days} dias com sucesso e salvo no Supabase!`
+          : 'Teste Grátis desativado com sucesso e salvo no Supabase!',
+      });
+      await loadPlansAndTrialFromSupabase();
     } finally {
       setSavingTrialConfig(false);
     }

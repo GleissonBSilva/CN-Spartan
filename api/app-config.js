@@ -154,6 +154,11 @@ export default async function handler(req, res) {
       customMessage: 'Olá! Segue sua cobrança Pix Cine Spartan para ativação ou renovação imediata:'
     },
     plansConfig: OFFICIAL_DEFAULT_PLANS,
+    trialConfig: {
+      enabled: true,
+      days: 3,
+      trial_days: 3
+    },
     financialCharges: [],
     last_saved_at: null
   };
@@ -194,6 +199,7 @@ export default async function handler(req, res) {
           customMessage: String(body.pixConfig.customMessage || config.pixConfig?.customMessage || '')
         } : config.pixConfig,
         plansConfig: savedPlans,
+        trialConfig: body.trialConfig && typeof body.trialConfig === 'object' ? body.trialConfig : config.trialConfig,
         financialCharges: Array.isArray(body.financialCharges) ? body.financialCharges : config.financialCharges,
         last_saved_at: new Date().toISOString()
       };
@@ -204,22 +210,22 @@ export default async function handler(req, res) {
     return res.status(200).json({ success: true, ...config });
   }
 
-  // 3. GET: Sincroniza apenas com o Supabase system_settings se o Supabase tiver dados válidos e não sobrescrever edições recentes
+  // 3. GET: Sincroniza sempre com o Supabase system_settings se o Supabase tiver dados válidos
   const supabaseSettings = await fetchFromSupabase();
   if (supabaseSettings) {
-    if (supabaseSettings.pix_config?.value?.key && (!saved?.last_saved_at || supabaseSettings.pix_config.updated_at > saved.last_saved_at)) {
+    if (supabaseSettings.pix_config?.value?.key) {
       config.pixConfig = { ...config.pixConfig, ...supabaseSettings.pix_config.value };
     }
-    if (supabaseSettings.app_security_config?.value && (!saved?.last_saved_at || supabaseSettings.app_security_config.updated_at > saved.last_saved_at)) {
+    if (supabaseSettings.app_security_config?.value) {
       config = { ...config, ...supabaseSettings.app_security_config.value };
     }
     if (Array.isArray(supabaseSettings.plans_config?.value) && supabaseSettings.plans_config.value.length > 0) {
-      // Se não há configuração salva localmente pelo admin, usa os planos do Supabase garantindo o Spartan Fundador
-      if (!saved?.plansConfig || saved.plansConfig.length === 0) {
-        config.plansConfig = ensureFounderInPlans(supabaseSettings.plans_config.value);
-      }
+      config.plansConfig = ensureFounderInPlans(supabaseSettings.plans_config.value);
     }
-    if (Array.isArray(supabaseSettings.financial_charges?.value) && (!saved?.financialCharges || saved.financialCharges.length === 0)) {
+    if (supabaseSettings.trial_config?.value) {
+      config.trialConfig = supabaseSettings.trial_config.value;
+    }
+    if (Array.isArray(supabaseSettings.financial_charges?.value)) {
       config.financialCharges = supabaseSettings.financial_charges.value;
     }
   }
