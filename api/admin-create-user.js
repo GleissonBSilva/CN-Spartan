@@ -111,10 +111,24 @@ export default async function handler(req, res) {
     // 2. Persistência na tabela 'profiles' do Supabase
     let supaError = null;
     try {
-      const { error: upsertErr } = await supabase
+      const { data: existingProfile } = await supabase
         .from('profiles')
-        .upsert(profileData, { onConflict: 'email' });
-      if (upsertErr) supaError = upsertErr;
+        .select('id')
+        .ilike('email', cleanEmail)
+        .maybeSingle();
+
+      if (existingProfile?.id) {
+        const { error: updateErr } = await supabase
+          .from('profiles')
+          .update(profileData)
+          .eq('id', existingProfile.id);
+        if (updateErr) supaError = updateErr;
+      } else {
+        const { error: insertErr } = await supabase
+          .from('profiles')
+          .insert(profileData);
+        if (insertErr) supaError = insertErr;
+      }
     } catch (e) {
       supaError = e;
     }

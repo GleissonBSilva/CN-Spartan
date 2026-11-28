@@ -395,12 +395,9 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
               localStorage.setItem('spartan_pix_config', JSON.stringify(val));
             } catch {}
           } else if (row.key === 'plans_config' && Array.isArray(val) && val.length > 0) {
-            const hasLocalSaved = localStorage.getItem('spartan_plans_saved_at');
-            if (!hasLocalSaved) {
-              const safe = ensureFounderPlan(val);
-              setPlans(safe);
-              savePlansConfig(safe);
-            }
+            const safe = ensureFounderPlan(val);
+            setPlans(safe);
+            savePlansConfig(safe);
           } else if (row.key === 'financial_charges' && Array.isArray(val) && val.length > 0) {
             setPixCharges(val);
             try {
@@ -731,20 +728,8 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         if (!existing) {
           clientMap.set(k, dbP);
         } else {
-          const localAdminTime = existing.admin_updated_at ? new Date(existing.admin_updated_at).getTime() : 0;
-          const dbAdminTime = dbP.admin_updated_at ? new Date(dbP.admin_updated_at).getTime() : 0;
-          if (dbAdminTime > localAdminTime) {
-            clientMap.set(k, { ...existing, ...dbP });
-          } else {
-            clientMap.set(k, {
-              ...dbP,
-              ...existing,
-              status: existing.status || dbP.status,
-              plan_name: existing.plan_name || dbP.plan_name,
-              max_screens: existing.max_screens || dbP.max_screens,
-              expires_at: existing.expires_at || dbP.expires_at,
-            });
-          }
+          // Supabase é o banco de dados oficial e tem prioridade máxima sobre caches locais
+          clientMap.set(k, { ...existing, ...dbP });
         }
       }
 
@@ -1448,39 +1433,83 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     if (!newUserData.email.trim()) return;
     setCreatingUser(true);
     try {
-      const res = await fetchApi('/api/admin-create-user', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: newUserData.email.trim().toLowerCase(),
-          full_name: newUserData.name.trim() || undefined,
-          whatsapp: newUserData.whatsapp.trim() || undefined,
-          plan_name: newUserData.plan,
-          max_screens: Number(newUserData.screens),
-          days: Number(newUserData.days),
-          is_trial: trialConfig.enabled && newUserData.days <= (trialConfig.days || 7)
-        })
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) {
+      const cleanEmail = newUserData.email.trim().toLowerCase();
+      const expiryDate = new Date();
+      expiryDate.setDate(expiryDate.getDate() + (Number(newUserData.days) || 30));
+
+      const isTrialEffective = trialConfig.enabled && newUserData.days <= (trialConfig.days || 7);
+      const profilePayload: Partial<Profile> = {
+        email: cleanEmail,
+        full_name: newUserData.name.trim() || undefined,
+        whatsapp: newUserData.whatsapp.trim() || undefined,
+        role: 'client',
+        status: 'ativo',
+        plan_name: newUserData.plan,
+        max_screens: Number(newUserData.screens),
+        expires_at: expiryDate.toISOString(),
+        is_trial: isTrialEffective,
+        trial_used: isTrialEffective,
+        admin_updated_at: new Date().toISOString(),
+      };
+
+      // 1. Salva diretamente no Supabase profiles
+      let directSupaError = '';
+      try {
+        const { data: existing } = await supabase
+          .from('profiles')
+          .select('id')
+          .ilike('email', cleanEmail)
+          .maybeSingle();
+
+        if (existing?.id) {
+          const { error: updErr } = await supabase
+            .from('profiles')
+            .update(profilePayload)
+            .eq('id', existing.id);
+          if (updErr) directSupaError = updErr.message;
+        } else {
+          const { error: insErr } = await supabase
+            .from('profiles')
+            .insert({
+              ...profilePayload,
+              id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'usr-' + Date.now(),
+              created_at: new Date().toISOString(),
+            });
+          if (insErr) directSupaError = insErr.message;
+        }
+      } catch (errDb: any) {
+        directSupaError = errDb?.message || String(errDb);
+      }
+
+      // 2. Notifica API serverless para sincronizar em outros nós e Auth
+      try {
+        await fetchApi('/api/admin-create-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: cleanEmail,
+            full_name: newUserData.name.trim() || undefined,
+            whatsapp: newUserData.whatsapp.trim() || undefined,
+            plan_name: newUserData.plan,
+            max_screens: Number(newUserData.screens),
+            days: Number(newUserData.days),
+            is_trial: isTrialEffective
+          })
+        }).catch(() => {});
+      } catch {}
+
+      if (directSupaError) {
         setNotification({
           type: 'error',
-          message: `Erro ao cadastrar cliente: ${json.error || 'Falha no servidor'}`
+          message: `Erro ao salvar cliente no Supabase: ${directSupaError}. Execute FIX_SYNC_ADMIN.sql no banco.`
         });
         return;
       }
 
-      if (json.supabaseError) {
-        setNotification({
-          type: 'error',
-          message: `Salvo com aviso Supabase: ${json.supabaseError}. Rode CORRIGIR_SUPABASE.sql no SQL Editor se ainda não executou.`
-        });
-      } else {
-        setNotification({
-          type: 'success',
-          message: `Novo cliente ${newUserData.email} cadastrado e salvo com sucesso!`
-        });
-      }
+      setNotification({
+        type: 'success',
+        message: `Novo cliente ${cleanEmail} cadastrado e salvo com sucesso no Supabase!`
+      });
 
       setNewUserModalOpen(false);
       setNewUserData({ name: '', email: '', whatsapp: '', plan: 'SPARTAN PRO', screens: 2, days: 30 });
@@ -1788,20 +1817,33 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         });
       } catch {}
 
+      let supaErrMessage = '';
       try {
-        await supabase.from('system_settings').upsert({
+        const { error: supaErr } = await supabase.from('system_settings').upsert({
           key: 'trial_config',
-          value: { trial_days: days, enabled } as any,
+          value: { trial_days: days, enabled, days } as any,
           updated_at: new Date().toISOString(),
         });
-      } catch {}
+        if (supaErr) {
+          supaErrMessage = supaErr.message;
+        }
+      } catch (errDb: any) {
+        supaErrMessage = errDb?.message || String(errDb);
+      }
 
-      setNotification({
-        type: 'success',
-        message: enabled
-          ? `Período de Teste Grátis atualizado para ${days} dias com sucesso!`
-          : 'Teste Grátis desativado com sucesso! Novos clientes deverão contratar imediatamente.',
-      });
+      if (supaErrMessage) {
+        setNotification({
+          type: 'error',
+          message: `Salvo localmente, mas houve erro no Supabase: ${supaErrMessage}. Execute FIX_SYNC_ADMIN.sql no banco.`,
+        });
+      } else {
+        setNotification({
+          type: 'success',
+          message: enabled
+            ? `Período de Teste Grátis atualizado para ${days} dias com sucesso e salvo no Supabase!`
+            : 'Teste Grátis desativado com sucesso e salvo no Supabase!',
+        });
+      }
     } finally {
       setSavingTrialConfig(false);
     }
@@ -4602,6 +4644,27 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
                           <span className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
                             Full HD & 4K Ultra HD
                           </span>
+                        </div>
+
+                        {/* Controle de Visibilidade no Cadastro (Público vs Exclusivo Admin) */}
+                        <div className="pt-1">
+                          <label className="text-[11px] font-bold text-gray-400 block mb-1">
+                            Visibilidade no Cadastro / Sign Up
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handlePlanChange(pl.id, 'adminOnly', !pl.adminOnly)}
+                            className={`w-full py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-between transition cursor-pointer ${
+                              pl.adminOnly
+                                ? 'bg-amber-500/10 border-amber-500/40 text-amber-300 hover:bg-amber-500/20'
+                                : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/20'
+                            }`}
+                          >
+                            <span>{pl.adminOnly ? '🔒 Oculto no Cadastro (Exclusivo Admin)' : '🌐 Visível no Cadastro Público'}</span>
+                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-white/10 uppercase tracking-wider">
+                              {pl.adminOnly ? 'Restrito' : 'Público'}
+                            </span>
+                          </button>
                         </div>
                       </div>
                     </div>

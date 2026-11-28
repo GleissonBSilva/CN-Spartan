@@ -31,12 +31,15 @@ export default function AuthModal({ isOpen, onClose }) {
   const [verificationSent, setVerificationSent] = useState(false);
   const [registrationSubmitted, setRegistrationSubmitted] = useState(false);
 
-  // Planos disponíveis para assinatura pública (Fundador é exclusivo e liberado apenas pelo Admin)
-  const plans = useMemo(() => getPublicPlans(), []);
+  // Planos disponíveis para assinatura pública carregados dinamicamente do Supabase
+  const [plans, setPlans] = useState(() => getPublicPlans());
   const [selectedPlanId, setSelectedPlanId] = useState('pro');
-  const selectedPlan = useMemo(() => plans.find(p => p.id === selectedPlanId) || plans[0], [plans, selectedPlanId]);
+  const selectedPlan = useMemo(
+    () => plans.find(p => p.id === selectedPlanId) || plans[0] || { id: 'pro', name: 'SPARTAN PRO', screens: 2, monthlyPrice: 59.9 },
+    [plans, selectedPlanId]
+  );
 
-  // Configuração Dinâmica de Teste Grátis (Trial) gerenciada pelo Admin
+  // Configuração Dinâmica de Teste Grátis (Trial) gerenciada pelo Admin no Supabase
   const [trialDays, setTrialDays] = useState(() => {
     const saved = localStorage.getItem('spartan_trial_days');
     return saved ? parseInt(saved, 10) : 3;
@@ -46,16 +49,60 @@ export default function AuthModal({ isOpen, onClose }) {
     return saved !== null ? saved === 'true' : true;
   });
 
+  // Busca configurações ativas de planos, preços e trial diretamente do Supabase sempre que o modal abre
   useEffect(() => {
-    // Configurações locais de trial mantidas via storage
-    const savedDays = localStorage.getItem('spartan_trial_days');
-    if (savedDays) {
-      setTrialDays(parseInt(savedDays, 10));
-    }
-    const savedEnabled = localStorage.getItem('spartan_trial_enabled');
-    if (savedEnabled !== null) {
-      setTrialEnabled(savedEnabled === 'true');
-    }
+    if (!isOpen) return;
+
+    let isMounted = true;
+    const fetchLiveSettings = async () => {
+      try {
+        const { data, error: supaErr } = await supabase
+          .from('system_settings')
+          .select('key, value');
+
+        if (supaErr || !Array.isArray(data) || !isMounted) return;
+
+        for (const row of data) {
+          if (row.key === 'plans_config' && Array.isArray(row.value) && row.value.length > 0) {
+            const rawList = row.value;
+            // Filtra planos visíveis para o cadastro público (respeitando adminOnly / hiddenFromSignup)
+            const visiblePlans = rawList.filter((p) => {
+              const isFundador = p.id === 'fundador' || (p.name && p.name.toUpperCase().includes('FUNDADOR'));
+              if (isFundador) {
+                // Oculta automaticamente quando marcado como exclusivo admin ou restrito
+                return !p.adminOnly && !p.hiddenFromSignup;
+              }
+              return !p.adminOnly && !p.hiddenFromSignup;
+            });
+
+            if (visiblePlans.length > 0 && isMounted) {
+              setPlans(visiblePlans);
+              setSelectedPlanId((prev) => (visiblePlans.some((p) => p.id === prev) ? prev : visiblePlans[0].id));
+            }
+          } else if (row.key === 'trial_config' && row.value) {
+            const val = row.value;
+            const days = typeof val.trial_days === 'number' ? val.trial_days : (typeof val.days === 'number' ? val.days : 3);
+            const enabled = typeof val.enabled === 'boolean' ? val.enabled : true;
+            if (isMounted) {
+              setTrialDays(days);
+              setTrialEnabled(enabled);
+              try {
+                localStorage.setItem('spartan_trial_days', String(days));
+                localStorage.setItem('spartan_trial_enabled', String(enabled));
+              } catch {}
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Erro ao buscar system_settings em tempo real:', err);
+      }
+    };
+
+    fetchLiveSettings();
+
+    return () => {
+      isMounted = false;
+    };
   }, [isOpen]);
 
   // Formata telefone celular com DDD brasileiro (XX) XXXXX-XXXX
@@ -633,7 +680,7 @@ export default function AuthModal({ isOpen, onClose }) {
                       {isLogin
                         ? 'Bem-vindo de volta! Entre para acessar seu streaming.'
                         : trialEnabled && trialDays > 0
-                          ? `Cadastre-se e aproveite ${trialDays} dias de Teste Grátis em Full HD & 4K!`
+                          ? `Cadastre-se e aproveite ${trialDays} ${trialDays === 1 ? 'dia' : 'dias'} de Teste Grátis em Full HD & 4K!`
                           : 'Crie sua conta para acessar filmes, séries e animes no Cine Spartan.'}
                     </motion.p>
                   )}
@@ -810,12 +857,12 @@ export default function AuthModal({ isOpen, onClose }) {
                           <span>Escolha seu Plano:</span>
                           {trialEnabled && trialDays > 0 && (
                             <span className="text-[10px] text-amber-400 font-black bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                              🎁 {trialDays} Dias de Teste Grátis
+                              🎁 {trialDays} {trialDays === 1 ? 'Dia' : 'Dias'} de Teste Grátis
                             </span>
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className={`grid grid-cols-1 ${plans.length >= 4 ? 'sm:grid-cols-2 md:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5`}>
                           {plans.map((p) => {
                             const isSelected = p.id === selectedPlanId;
                             const isFundador = p.id === 'fundador' || p.name.toUpperCase().includes('FUNDADOR');
@@ -861,7 +908,7 @@ export default function AuthModal({ isOpen, onClose }) {
 
                         {trialEnabled && trialDays > 0 ? (
                           <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 font-medium leading-tight">
-                            ✨ <strong>Degustação Ativa:</strong> Você terá <strong>{trialDays} dias de teste grátis</strong> com acesso em <strong>{selectedPlan.screens} {selectedPlan.screens > 1 ? 'telas simultâneas' : 'tela individual'}</strong>. Após o teste, sua conta será bloqueada até a confirmação do pagamento.
+                            ✨ <strong>Degustação Ativa:</strong> Você terá <strong>{trialDays} {trialDays === 1 ? 'dia' : 'dias'} de teste grátis</strong> com acesso em <strong>{selectedPlan.screens} {selectedPlan.screens > 1 ? 'telas simultâneas' : 'tela individual'}</strong>. Após o teste, sua conta será bloqueada até a confirmação do pagamento.
                           </div>
                         ) : (
                           <div className="text-[11px] text-gray-400 bg-white/5 border border-white/10 rounded-xl p-2 font-medium">
