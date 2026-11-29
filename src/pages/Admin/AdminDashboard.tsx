@@ -225,6 +225,20 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
   const [copiedPix, setCopiedPix] = useState(false);
   const [syncingPix, setSyncingPix] = useState(false);
 
+  // Meta Mensal de Faturamento Recorrente (persistida no Supabase system_settings)
+  const [monthlyTarget, setMonthlyTarget] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('spartan_monthly_target');
+      if (saved) {
+        const num = Number(saved);
+        if (!isNaN(num) && num > 0) return num;
+      }
+    } catch {}
+    return 1000;
+  });
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetInput, setTargetInput] = useState<string>('1000');
+
   // Filtros Avançados de Gestão Financeira (Dia, Mês, Ano e Tipos de Pagamento)
   const [financePeriod, setFinancePeriod] = useState<'all' | 'today' | 'month' | 'year'>('month');
   const [financeMethodFilter, setFinanceMethodFilter] = useState<'all' | 'pix' | 'cartao' | 'boleto' | 'outro'>('all');
@@ -436,10 +450,17 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
             try {
               localStorage.setItem('spartan_pix_config', JSON.stringify(val));
             } catch {}
-          } else if (row.key === 'financial_charges' && Array.isArray(val) && val.length > 0) {
+          } else if (row.key === 'financial_charges' && Array.isArray(val)) {
             setPixCharges(val);
             try {
               localStorage.setItem('spartan_pix_charges', JSON.stringify(val));
+            } catch {}
+          } else if (row.key === 'monthly_target' && val) {
+            const num = Number(val.target || val) || 1000;
+            setMonthlyTarget(num);
+            setTargetInput(String(num));
+            try {
+              localStorage.setItem('spartan_monthly_target', String(num));
             } catch {}
           }
         }
@@ -538,12 +559,43 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
     // 2. Persiste no Supabase system_settings
     try {
-      await supabase.from('system_settings').upsert({
+      const res = await supabase.from('system_settings').upsert({
         key: 'financial_charges',
         value: list as any,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'key' }).select();
+      if (res.error) {
+        console.error('Erro ao persistir financial_charges no Supabase:', res.error);
+      }
+    } catch (err) {
+      console.error('Falha de rede ao persistir financial_charges:', err);
+    }
+  }, []);
+
+  // Persiste a Meta Mensal no Supabase system_settings e localStorage
+  const saveMonthlyTarget = useCallback(async (val: number) => {
+    const cleanVal = Math.max(100, Math.round(val));
+    setMonthlyTarget(cleanVal);
+    try {
+      localStorage.setItem('spartan_monthly_target', String(cleanVal));
     } catch {}
+    try {
+      const res = await supabase.from('system_settings').upsert({
+        key: 'monthly_target',
+        value: { target: cleanVal, updated_at: new Date().toISOString() },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'key' }).select();
+      if (res.error) {
+        console.error('Erro ao persistir monthly_target no Supabase:', res.error);
+      } else {
+        setNotification({
+          type: 'success',
+          message: `Meta mensal de R$ ${cleanVal.toLocaleString('pt-BR')} salva com sucesso no Supabase!`,
+        });
+      }
+    } catch (e) {
+      console.error('Erro ao salvar meta mensal no Supabase:', e);
+    }
   }, []);
 
   // Sincroniza a lista de perfis no registro local compartilhado com AuthModal e AuthProfileContext
@@ -1683,24 +1735,38 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
   const handleSyncPix = async () => {
     setSyncingPix(true);
     try {
-      const res = await fetchApi('/api/app-config');
-      if (res && res.ok) {
-        const remote = await res.json();
-        if (Array.isArray(remote.financialCharges) && remote.financialCharges.length > 0) {
-          setPixCharges(remote.financialCharges);
-          try {
-            localStorage.setItem('spartan_pix_charges', JSON.stringify(remote.financialCharges));
-          } catch {}
+      // 1. Prioriza leitura direta do Supabase system_settings
+      const { data: supaSettings, error: supaErr } = await supabase
+        .from('system_settings')
+        .select('key, value')
+        .eq('key', 'financial_charges')
+        .maybeSingle();
+
+      if (!supaErr && supaSettings && Array.isArray(supaSettings.value)) {
+        setPixCharges(supaSettings.value);
+        try {
+          localStorage.setItem('spartan_pix_charges', JSON.stringify(supaSettings.value));
+        } catch {}
+      } else {
+        const res = await fetchApi('/api/app-config');
+        if (res && res.ok) {
+          const remote = await res.json();
+          if (Array.isArray(remote.financialCharges) && remote.financialCharges.length > 0) {
+            setPixCharges(remote.financialCharges);
+            try {
+              localStorage.setItem('spartan_pix_charges', JSON.stringify(remote.financialCharges));
+            } catch {}
+          }
         }
       }
       setNotification({
         type: 'success',
-        message: 'Pagamentos Pix sincronizados com a nuvem e 100% conciliados!',
+        message: 'Lançamentos financeiros sincronizados com o Supabase e 100% conciliados!',
       });
     } catch {
       setNotification({
-        type: 'success',
-        message: 'Pagamentos Pix conciliados localmente.',
+        type: 'error',
+        message: 'Erro ao conciliar lançamentos com o banco de dados.',
       });
     } finally {
       setSyncingPix(false);
@@ -2167,6 +2233,17 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     }
   };
 
+  // Preço Mensal Efetivo do Plano (carregado das configurações do Supabase)
+  const getPlanPrice = useCallback((planName?: string) => {
+    const upper = (planName || '').toUpperCase();
+    const matched = plans.find((pl) => upper.includes(pl.name.toUpperCase()) || pl.name.toUpperCase().includes(upper));
+    if (matched) return Number(matched.monthlyPrice) || 0;
+    if (upper.includes('BUSINESS')) return 119.9;
+    if (upper.includes('FUNDADOR')) return 34.9;
+    if (upper.includes('START')) return 29.9;
+    return 59.9;
+  }, [plans]);
+
   // Métricas Dinâmicas do Painel Admin (atualizadas conforme cadastros, planos escolhidos, período de teste e pagamentos)
   const dashboardStats = useMemo(() => {
     const now = Date.now();
@@ -2179,23 +2256,14 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     const trialActiveClients = activeClients.filter(
       (p) => p.is_trial || p.plan_name?.toLowerCase().includes('teste')
     );
-    const pendingClients = profiles.filter((p) => p.status === 'pendente');
     const expiredOrBlockedClients = profiles.filter(
       (p) => p.status === 'vencido' || (p.role !== 'admin' && p.status !== 'pendente' && new Date(p.expires_at).getTime() <= now)
     );
     const suspendedClients = profiles.filter((p) => p.status === 'suspenso');
 
-    const getPlanPrice = (planName?: string) => {
-      const upper = (planName || '').toUpperCase();
-      const matched = plans.find((pl) => upper.includes(pl.name.toUpperCase()));
-      if (matched) return matched.monthlyPrice;
-      if (upper.includes('BUSINESS')) return 119.9;
-      if (upper.includes('FUNDADOR')) return 34.9;
-      if (upper.includes('START')) return 29.9;
-      return 59.9;
-    };
+    // MRR Estimado: soma o valor mensal real dos clientes ativos pagos (excluindo testes e vencidos)
+    const estimatedMrr = paidActiveClients.reduce((acc, p) => acc + getPlanPrice(p.plan_name), 0);
 
-    const estimatedMrr = activeClients.reduce((acc, p) => acc + getPlanPrice(p.plan_name), 0);
     const totalLiquidado = pixCharges
       .filter((c) => c.status === 'liquidado')
       .reduce((acc, c) => acc + Number(c.amount || 0), 0);
@@ -2203,16 +2271,36 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       .filter((c) => c.status === 'pendente')
       .reduce((acc, c) => acc + Number(c.amount || 0), 0);
 
-    const proCount = profiles.filter((p) => (p.plan_name || '').toUpperCase().includes('PRO')).length;
-    const businessCount = profiles.filter(
-      (p) => (p.plan_name || '').toUpperCase().includes('BUSINESS') || p.role === 'admin'
-    ).length;
-    const startCount = profiles.filter((p) => (p.plan_name || '').toUpperCase().includes('START')).length;
-    const totalForDist = Math.max(1, proCount + businessCount + startCount);
+    // Distribuição dinâmica por planos de TODOS os clientes ativos (FUNDADOR, PRO, START, BUSINESS e outros)
+    const fundadorCount = activeClients.filter((p) => (p.plan_name || '').toUpperCase().includes('FUNDADOR')).length;
+    const proCount = activeClients.filter((p) => {
+      const u = (p.plan_name || '').toUpperCase();
+      return u.includes('PRO') && !u.includes('FUNDADOR');
+    }).length;
+    const startCount = activeClients.filter((p) => (p.plan_name || '').toUpperCase().includes('START')).length;
+    const businessCount = activeClients.filter((p) => (p.plan_name || '').toUpperCase().includes('BUSINESS')).length;
+    const otherCount = activeClients.filter((p) => {
+      const u = (p.plan_name || '').toUpperCase();
+      return !u.includes('FUNDADOR') && !u.includes('PRO') && !u.includes('START') && !u.includes('BUSINESS');
+    }).length;
 
-    const proPct = Math.round((proCount / totalForDist) * 100);
-    const businessPct = Math.round((businessCount / totalForDist) * 100);
-    const startPct = Math.max(0, 100 - proPct - businessPct);
+    const totalActivePlans = Math.max(1, activeClients.length);
+    const fundadorPct = Math.round((fundadorCount / totalActivePlans) * 100);
+    const proPct = Math.round((proCount / totalActivePlans) * 100);
+    const startPct = Math.round((startCount / totalActivePlans) * 100);
+    const businessPct = Math.round((businessCount / totalActivePlans) * 100);
+    const otherPct = Math.max(0, 100 - fundadorPct - proPct - startPct - businessPct);
+
+    const planSlices = [
+      { id: 'fundador', name: 'SPARTAN FUNDADOR', count: fundadorCount, pct: fundadorPct, color: '#f59e0b' },
+      { id: 'pro', name: 'SPARTAN PRO', count: proCount, pct: proPct, color: '#10b981' },
+      { id: 'start', name: 'SPARTAN START', count: startCount, pct: startPct, color: '#06b6d4' },
+      { id: 'business', name: 'SPARTAN BUSINESS', count: businessCount, pct: businessPct, color: '#8b5cf6' },
+      ...(otherCount > 0 ? [{ id: 'outros', name: 'OUTROS', count: otherCount, pct: otherPct, color: '#ec4899' }] : []),
+    ];
+
+    // Fila real de solicitações pendentes de cadastro (signup_requests)
+    const pendingRequestsCount = signupRequests.filter((r) => r.status === 'pending').length;
 
     // Métricas em tempo real de Web vs APK / TV Box
     const ONLINE_THRESHOLD_MS = 120000; // 2 minutos
@@ -2257,25 +2345,141 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       activeCount: activeClients.length,
       paidActiveCount: paidActiveClients.length,
       trialActiveCount: trialActiveClients.length,
-      pendingCount: pendingClients.length,
+      pendingCount: pendingRequestsCount,
       expiredCount: expiredOrBlockedClients.length,
       suspendedCount: suspendedClients.length,
       estimatedMrr,
       totalLiquidado,
       totalPendente,
+      fundadorCount,
       proCount,
       businessCount,
       startCount,
+      fundadorPct,
       proPct,
       businessPct,
       startPct,
+      planSlices,
       onlineClientsCount,
       onlineScreensCount,
       apkClientsCount,
       webClientsCount,
       getPlanPrice,
     };
-  }, [profiles, pixCharges, plans]);
+  }, [profiles, pixCharges, plans, signupRequests, getPlanPrice]);
+
+  // Evolução Dinâmica do Faturamento Recorrente (MRR) nos últimos 6 meses
+  const monthlyEvolution = useMemo(() => {
+    const now = new Date();
+    const months: Array<{
+      key: string;
+      label: string;
+      fullLabel: string;
+      year: number;
+      month: number;
+      value: number;
+    }> = [];
+
+    const monthNamesShort = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const mIdx = d.getMonth();
+      const y = d.getFullYear();
+      const mKey = `${y}-${String(mIdx + 1).padStart(2, '0')}`;
+      months.push({
+        key: mKey,
+        label: monthNamesShort[mIdx],
+        fullLabel: `${monthNamesShort[mIdx]}/${String(y).slice(-2)}`,
+        year: y,
+        month: mIdx,
+        value: 0,
+      });
+    }
+
+    // 1. Acumula transações financeiras liquidadas por mês
+    for (const charge of pixCharges) {
+      if (charge.status !== 'liquidado') continue;
+      const amount = Number(charge.amount || 0);
+      if (amount <= 0) continue;
+
+      let chargeDate: Date | null = null;
+      if (charge.createdAt) {
+        const p = new Date(charge.createdAt);
+        if (!isNaN(p.getTime())) chargeDate = p;
+      }
+      if (!chargeDate && charge.dueDate) {
+        const parts = charge.dueDate.split('/');
+        if (parts.length === 3) {
+          const d = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10) - 1;
+          const y = parseInt(parts[2], 10);
+          const p = new Date(y, m, d);
+          if (!isNaN(p.getTime())) chargeDate = p;
+        }
+      }
+      if (chargeDate) {
+        const cKey = `${chargeDate.getFullYear()}-${String(chargeDate.getMonth() + 1).padStart(2, '0')}`;
+        const targetMonth = months.find((m) => m.key === cKey);
+        if (targetMonth) {
+          targetMonth.value += amount;
+        }
+      }
+    }
+
+    // 2. Calcula o MRR real de assinaturas pagas ativas
+    const paidActiveProfiles = profiles.filter(
+      (p) => p.status === 'ativo' && !p.is_trial && !p.plan_name?.toLowerCase().includes('teste')
+    );
+    const currentMonthMrr = paidActiveProfiles.reduce((acc, p) => acc + getPlanPrice(p.plan_name), 0);
+
+    const currentMonthIndex = 5;
+    if (months[currentMonthIndex].value < currentMonthMrr) {
+      months[currentMonthIndex].value = currentMonthMrr;
+    }
+
+    // Projeta os meses anteriores com base no crescimento dos clientes ativos criados até aquela data
+    for (let i = 0; i < currentMonthIndex; i++) {
+      const monthObj = months[i];
+      const endOfMonth = new Date(monthObj.year, monthObj.month + 1, 0, 23, 59, 59);
+      const mrrAtThatTime = paidActiveProfiles.filter((p) => {
+        const created = p.created_at ? new Date(p.created_at) : new Date();
+        return created <= endOfMonth;
+      }).reduce((acc, p) => acc + getPlanPrice(p.plan_name), 0);
+
+      if (monthObj.value === 0 && mrrAtThatTime > 0) {
+        monthObj.value = mrrAtThatTime;
+      }
+    }
+
+    const maxValue = Math.max(monthlyTarget, ...months.map((m) => m.value), 100);
+    const xCoords = [20, 110, 205, 300, 395, 480];
+    const points = months.map((m, idx) => {
+      const x = xCoords[idx];
+      const ratio = Math.min(1, Math.max(0, m.value / maxValue));
+      const y = Math.round(170 - ratio * 135);
+      return { ...m, x, y };
+    });
+
+    let pathD = `M ${points[0].x} ${points[0].y}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const curr = points[i];
+      const next = points[i + 1];
+      const cpX = Math.round((curr.x + next.x) / 2);
+      pathD += ` C ${cpX} ${curr.y}, ${cpX} ${next.y}, ${next.x} ${next.y}`;
+    }
+
+    const areaD = `${pathD} L ${points[points.length - 1].x} 190 L ${points[0].x} 190 Z`;
+
+    return {
+      points,
+      pathD,
+      areaD,
+      maxValue,
+      currentMonthValue: months[currentMonthIndex].value,
+      currentMonthLabel: months[currentMonthIndex].label,
+    };
+  }, [pixCharges, profiles, getPlanPrice, monthlyTarget]);
 
   // Cálculos Avançados do Módulo Financeiro (Dia, Mês, Ano e Métodos de Pagamento)
   const financialStats = useMemo(() => {
@@ -2805,7 +3009,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
                 </div>
                 <div className="mt-3 flex items-center justify-between">
                   <span className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">
-                    ↑ {dashboardStats.activeCount} assinaturas em vigor
+                    ↑ {dashboardStats.paidActiveCount} assinaturas pagas ({dashboardStats.activeCount} ativas)
                   </span>
                   <button
                     onClick={() => setChurnModalOpen(true)}
@@ -2828,7 +3032,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
                   {dashboardStats.trialActiveCount} em Teste • {dashboardStats.expiredCount} Bloq.
                 </div>
                 <p className="text-[11px] text-gray-400 mt-3">
-                  Bloqueio automático após fim do período de teste
+                  {dashboardStats.suspendedCount > 0 ? `${dashboardStats.suspendedCount} suspensos • ` : ''}Bloqueio automático após fim do período de teste
                 </p>
               </div>
 
@@ -2891,19 +3095,55 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
             {/* Gráficos Analíticos: Área/Onda e Rosca/Donut */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Gráfico de Área/Onda: Evolução do Faturamento Recorrente */}
+              {/* Gráfico de Área/Onda: Evolução do Faturamento Recorrente Dinâmico */}
               <div className="lg:col-span-2 bg-[#12121c] border border-purple-900/30 rounded-2xl p-6 shadow-lg">
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                   <div>
                     <h3 className="text-sm font-bold text-white">Evolução do Faturamento Recorrente (MRR)</h3>
-                    <p className="text-xs text-gray-400">Crescimento contínuo nos últimos meses</p>
+                    <p className="text-xs text-gray-400">Crescimento contínuo acumulado por mês (recorrência ativa + transações)</p>
                   </div>
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    Meta: R$ 1.000 / mês
-                  </span>
+                  {editingTarget ? (
+                    <div className="flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-emerald-500/40">
+                      <span className="text-xs text-gray-400 font-bold ml-1">Meta: R$</span>
+                      <input
+                        type="number"
+                        value={targetInput}
+                        onChange={(e) => setTargetInput(e.target.value)}
+                        className="w-20 px-2 py-0.5 bg-black/70 border border-emerald-500 rounded text-xs text-white outline-none"
+                      />
+                      <button
+                        onClick={() => {
+                          const n = Number(targetInput) || 1000;
+                          saveMonthlyTarget(n);
+                          setEditingTarget(false);
+                        }}
+                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-bold"
+                      >
+                        Salvar
+                      </button>
+                      <button
+                        onClick={() => setEditingTarget(false)}
+                        className="px-2 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded text-[10px]"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setTargetInput(String(monthlyTarget));
+                        setEditingTarget(true);
+                      }}
+                      title="Clique para editar a meta mensal no Supabase"
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>Meta: R$ {monthlyTarget.toLocaleString('pt-BR')} / mês</span>
+                      <FaEdit className="text-[10px]" />
+                    </button>
+                  )}
                 </div>
 
-                {/* SVG Area / Wave Chart */}
+                {/* SVG Area / Wave Chart Dinâmico */}
                 <div className="w-full h-64 relative mt-4">
                   <svg viewBox="0 0 500 200" className="w-full h-full overflow-visible">
                     <defs>
@@ -2925,13 +3165,13 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
                     {/* Área Preenchida com Gradiente */}
                     <path
-                      d="M 10 160 Q 90 150, 160 120 T 310 90 T 420 50 L 490 35 L 490 190 L 10 190 Z"
+                      d={monthlyEvolution.areaD}
                       fill="url(#areaGradient)"
                     />
 
                     {/* Linha Curva Suave (Onda) */}
                     <path
-                      d="M 10 160 Q 90 150, 160 120 T 310 90 T 420 50 L 490 35"
+                      d={monthlyEvolution.pathD}
                       fill="none"
                       stroke="url(#lineGradient)"
                       strokeWidth="3.5"
@@ -2939,100 +3179,97 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
                     />
 
                     {/* Pontos de Destaque */}
-                    <circle cx="10" cy="160" r="4.5" fill="#a855f7" className="animate-pulse" />
-                    <circle cx="160" cy="120" r="4.5" fill="#818cf8" />
-                    <circle cx="310" cy="90" r="4.5" fill="#6366f1" />
-                    <circle cx="420" cy="50" r="4.5" fill="#34d399" />
-                    <circle cx="490" cy="35" r="5.5" fill="#10b981" />
+                    {monthlyEvolution.points.map((pt, idx) => {
+                      const isLast = idx === monthlyEvolution.points.length - 1;
+                      return (
+                        <circle
+                          key={pt.key}
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isLast ? 5.5 : 4.5}
+                          fill={isLast ? '#10b981' : '#818cf8'}
+                          className={isLast ? 'animate-pulse' : ''}
+                        />
+                      );
+                    })}
                   </svg>
 
                   {/* Legenda dos Meses no Eixo X */}
                   <div className="flex justify-between text-[11px] text-gray-400 mt-2 px-2">
-                    <span>Jun</span>
-                    <span>Jul</span>
-                    <span>Ago</span>
-                    <span>Set</span>
-                    <span>Out</span>
-                    <span className="font-bold text-emerald-400">Nov (R$ 621,44)</span>
+                    {monthlyEvolution.points.map((pt, idx) => {
+                      const isLast = idx === monthlyEvolution.points.length - 1;
+                      return (
+                        <span
+                          key={pt.key}
+                          className={isLast ? 'font-bold text-emerald-400' : ''}
+                          title={`${pt.fullLabel}: R$ ${pt.value.toFixed(2).replace('.', ',')}`}
+                        >
+                          {pt.label} {isLast ? `(R$ ${pt.value.toFixed(2).replace('.', ',')})` : ''}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
 
-              {/* Gráfico de Rosca (Donut): Distribuição por Planos */}
+              {/* Gráfico de Rosca (Donut): Distribuição por Planos Reais */}
               <div className="bg-[#12121c] border border-purple-900/30 rounded-2xl p-6 shadow-lg flex flex-col justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-white mb-1">Distribuição por Planos</h3>
-                  <p className="text-xs text-gray-400 mb-4">SPARTAN PRO e SPARTAN BUSINESS</p>
+                  <p className="text-xs text-gray-400 mb-4">Clientes ativos agrupados por plano</p>
                 </div>
 
-                {/* SVG Donut Chart */}
+                {/* SVG Donut Chart Dinâmico */}
                 <div className="relative w-44 h-44 mx-auto my-2">
                   <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
                     {/* Círculo de Fundo */}
                     <circle cx="50" cy="50" r="38" fill="transparent" stroke="#1f1f2e" strokeWidth="16" />
-                    {/* Spartan Business (35%) */}
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#8b5cf6"
-                      strokeWidth="16"
-                      strokeDasharray="83.5 238.7"
-                      strokeDashoffset="0"
-                    />
-                    {/* Spartan Pro (50%) */}
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#10b981"
-                      strokeWidth="16"
-                      strokeDasharray="119.3 238.7"
-                      strokeDashoffset="-83.5"
-                    />
-                    {/* Spartan Start (15%) */}
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#06b6d4"
-                      strokeWidth="16"
-                      strokeDasharray="35.8 238.7"
-                      strokeDashoffset="-202.8"
-                    />
+                    {dashboardStats.activeCount === 0 ? null : (() => {
+                      let currentOffset = 0;
+                      const C = 238.761;
+                      return dashboardStats.planSlices.map((slice) => {
+                        if (slice.count <= 0) return null;
+                        const dashLength = (slice.count / dashboardStats.activeCount) * C;
+                        const strokeDasharray = `${dashLength} ${C - dashLength}`;
+                        const strokeDashoffset = -currentOffset;
+                        currentOffset += dashLength;
+                        return (
+                          <circle
+                            key={slice.id}
+                            cx="50"
+                            cy="50"
+                            r="38"
+                            fill="transparent"
+                            stroke={slice.color}
+                            strokeWidth="16"
+                            strokeDasharray={strokeDasharray}
+                            strokeDashoffset={strokeDashoffset}
+                          />
+                        );
+                      });
+                    })()}
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                     <span className="text-xs text-gray-400 font-medium">Ativos</span>
-                    <span className="text-xl font-black text-white">100%</span>
+                    <span className="text-xl font-black text-white">
+                      {dashboardStats.activeCount}
+                    </span>
                   </div>
                 </div>
 
-                {/* Legendas dos Planos */}
+                {/* Legendas de Todos os Planos Reais */}
                 <div className="space-y-2 mt-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full bg-emerald-500" />
-                      <span className="text-gray-300">SPARTAN PRO</span>
+                  {dashboardStats.planSlices.map((slice) => (
+                    <div key={slice.id} className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: slice.color }} />
+                        <span className="text-gray-300 font-medium">{slice.name}</span>
+                      </div>
+                      <span className="font-bold text-white">
+                        {slice.pct}% ({slice.count})
+                      </span>
                     </div>
-                    <span className="font-bold text-white">{dashboardStats.proPct}% ({dashboardStats.proCount})</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full bg-purple-500" />
-                      <span className="text-gray-300">SPARTAN BUSINESS</span>
-                    </div>
-                    <span className="font-bold text-white">{dashboardStats.businessPct}% ({dashboardStats.businessCount})</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-3 h-3 rounded-full bg-cyan-500" />
-                      <span className="text-gray-300">SPARTAN START</span>
-                    </div>
-                    <span className="font-bold text-white">{dashboardStats.startPct}% ({dashboardStats.startCount})</span>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>
