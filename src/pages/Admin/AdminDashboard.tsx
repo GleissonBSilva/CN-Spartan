@@ -412,23 +412,11 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
               } catch {}
               return merged;
             });
-          } else if (row.key === 'trial_config') {
-            const days = typeof val.trial_days === 'number' ? val.trial_days : (typeof val.days === 'number' ? val.days : 3);
-            const enabled = typeof val.enabled === 'boolean' ? val.enabled : true;
-            setTrialConfig({ days, enabled });
-            try {
-              localStorage.setItem('spartan_trial_days', String(days));
-              localStorage.setItem('spartan_trial_enabled', String(enabled));
-            } catch {}
           } else if (row.key === 'pix_config' && val.key) {
             setPixConfig((prev) => ({ ...prev, ...val }));
             try {
               localStorage.setItem('spartan_pix_config', JSON.stringify(val));
             } catch {}
-          } else if (row.key === 'plans_config' && Array.isArray(val) && val.length > 0) {
-            const safe = ensureFounderPlan(val);
-            setPlans(safe);
-            savePlansConfig(safe);
           } else if (row.key === 'financial_charges' && Array.isArray(val) && val.length > 0) {
             setPixCharges(val);
             try {
@@ -1576,13 +1564,19 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       // 2. Persiste no Supabase system_settings
       let supaErrMessage = '';
       try {
-        const { error: supaErr } = await supabase.from('system_settings').upsert({
-          key: 'plans_config',
-          value: safePlans as any,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'key' });
+        const { data: supaData, error: supaErr } = await supabase
+          .from('system_settings')
+          .upsert({
+            key: 'plans_config',
+            value: safePlans as any,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'key' })
+          .select();
+
         if (supaErr) {
           supaErrMessage = `${supaErr.message} (Código: ${supaErr.code || 'N/A'})`;
+        } else if (!supaData || supaData.length === 0) {
+          supaErrMessage = 'O Supabase não confirmou a gravação do plano (0 linhas afetadas por restrição de RLS ou permissão negada).';
         }
       } catch (e: any) {
         supaErrMessage = e?.message || String(e);
@@ -1854,13 +1848,19 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
       let supaErrMessage = '';
       try {
-        const { error: supaErr } = await supabase.from('system_settings').upsert({
-          key: 'trial_config',
-          value: { trial_days: days, enabled, days } as any,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'key' });
+        const { data: supaData, error: supaErr } = await supabase
+          .from('system_settings')
+          .upsert({
+            key: 'trial_config',
+            value: { trial_days: days, enabled, days } as any,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'key' })
+          .select();
+
         if (supaErr) {
           supaErrMessage = `${supaErr.message} (Código: ${supaErr.code || 'N/A'})`;
+        } else if (!supaData || supaData.length === 0) {
+          supaErrMessage = 'O Supabase não confirmou a gravação do teste grátis (0 linhas afetadas por restrição de RLS ou permissão negada).';
         }
       } catch (errDb: any) {
         supaErrMessage = errDb?.message || String(errDb);
