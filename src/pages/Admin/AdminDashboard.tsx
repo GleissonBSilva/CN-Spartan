@@ -461,13 +461,18 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
       let supaErrMessage = '';
       try {
-        const { error: supaErr } = await supabase.from('system_settings').upsert({
-          key: 'app_security_config',
-          value: cleanConfig as any,
-          updated_at: new Date().toISOString(),
-        });
+        const { data: supaData, error: supaErr } = await supabase
+          .from('system_settings')
+          .upsert({
+            key: 'app_security_config',
+            value: cleanConfig as any,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'key' })
+          .select();
         if (supaErr) {
           supaErrMessage = supaErr.message;
+        } else if (!supaData || supaData.length === 0) {
+          supaErrMessage = 'O Supabase não confirmou a gravação da segurança remota.';
         }
       } catch (errDb: any) {
         supaErrMessage = errDb?.message || String(errDb);
@@ -537,7 +542,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         key: 'financial_charges',
         value: list as any,
         updated_at: new Date().toISOString(),
-      });
+      }, { onConflict: 'key' }).select();
     } catch {}
   }, []);
 
@@ -550,86 +555,91 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     }
   }, []);
 
-  // Persiste alterações no Supabase de forma resiliente (ignora IDs mock/locais e faz fallback se colunas novas ainda não existirem no banco)
-  const persistProfileToSupabase = useCallback(async (profileId: string, fullPayload: Record<string, any>) => {
-    // Sincroniza sempre na nuvem em tempo real (suporte a Web e APK Nativo)
-    const cloudPayload = {
-      id: profileId,
+  // Persiste alterações no Supabase de forma blindada, síncrona e verificada via .select()
+  const persistProfileToSupabase = useCallback(async (profileId: string, fullPayload: Record<string, any>): Promise<Profile> => {
+    const cleanEmail = fullPayload.email ? String(fullPayload.email).toLowerCase().trim() : undefined;
+    const cleanPayload: Record<string, any> = {
       admin_updated_at: fullPayload.admin_updated_at || new Date().toISOString(),
-      ...fullPayload
     };
-    try {
-      await fetchApi('/api/clients', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cloudPayload)
-      });
-    } catch {}
 
-    try {
-      const isUuid = Boolean(profileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profileId));
-
-      // Se for UUID, atualiza no Supabase
-      if (isUuid) {
-        const basePayload: Record<string, any> = {};
-        if (fullPayload.status !== undefined) basePayload.status = fullPayload.status;
-        if (fullPayload.expires_at !== undefined) basePayload.expires_at = fullPayload.expires_at;
-        if (fullPayload.plan_name !== undefined) basePayload.plan_name = fullPayload.plan_name;
-        if (fullPayload.max_screens !== undefined) basePayload.max_screens = fullPayload.max_screens;
-        if (fullPayload.role !== undefined) basePayload.role = fullPayload.role;
-        if (fullPayload.email !== undefined) basePayload.email = fullPayload.email;
-        if (fullPayload.whatsapp !== undefined) basePayload.whatsapp = fullPayload.whatsapp;
-        if (fullPayload.full_name !== undefined) basePayload.full_name = fullPayload.full_name;
-        if (fullPayload.active_devices !== undefined) basePayload.active_devices = fullPayload.active_devices;
-        if (fullPayload.is_trial !== undefined) basePayload.is_trial = fullPayload.is_trial;
-        if (fullPayload.trial_used !== undefined) basePayload.trial_used = fullPayload.trial_used;
-
-        if (basePayload.status) {
-          try {
-            await (supabase as any).rpc('update_profile_status_admin', {
-              target_user_id: profileId,
-              new_status: basePayload.status,
-            });
-          } catch {}
-        }
-
-        try {
-          await supabase
-            .from('profiles')
-            .update(basePayload)
-            .eq('id', profileId);
-        } catch {
-          // Fallback resiliente caso as colunas whatsapp, full_name ou active_devices não existam na instância remota
-          delete basePayload.whatsapp;
-          delete basePayload.full_name;
-          delete basePayload.active_devices;
-          try {
-            await supabase
-              .from('profiles')
-              .update(basePayload)
-              .eq('id', profileId);
-          } catch {}
-        }
-      }
-
-      // SEMPRE sincroniza com /api/clients (mesmo para IDs customizados/não-UUID) para que o APK e TV Box recebam a alteração na hora!
-      try {
-        const cloudSyncBody = {
-          id: profileId,
-          ...fullPayload,
-          admin_updated_at: fullPayload.admin_updated_at || new Date().toISOString(),
-        };
-        await fetchApi('/api/clients', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cloudSyncBody),
-        });
-      } catch (errApi) {
-        console.warn('Aviso ao sincronizar alteração na API:', errApi);
-      }
-    } catch (err) {
-      console.warn('Aviso ao sincronizar alteração no Supabase (mantido localmente):', err);
+    if (fullPayload.status !== undefined) {
+      // Postgres check constraint só aceita 'ativo', 'suspenso' ou 'vencido'
+      const st = String(fullPayload.status).toLowerCase();
+      cleanPayload.status = (st === 'ativo' || st === 'suspenso' || st === 'vencido') ? st : (st === 'pendente' ? 'vencido' : 'suspenso');
     }
+    if (fullPayload.expires_at !== undefined) cleanPayload.expires_at = fullPayload.expires_at;
+    if (fullPayload.plan_name !== undefined) cleanPayload.plan_name = fullPayload.plan_name;
+    if (fullPayload.max_screens !== undefined) cleanPayload.max_screens = Math.max(1, Number(fullPayload.max_screens) || 1);
+    if (fullPayload.role !== undefined) cleanPayload.role = fullPayload.role;
+    if (cleanEmail !== undefined) cleanPayload.email = cleanEmail;
+    if (fullPayload.whatsapp !== undefined) cleanPayload.whatsapp = fullPayload.whatsapp || null;
+    if (fullPayload.full_name !== undefined) cleanPayload.full_name = fullPayload.full_name || null;
+    if (fullPayload.active_devices !== undefined) cleanPayload.active_devices = Array.isArray(fullPayload.active_devices) ? fullPayload.active_devices : [];
+    if (fullPayload.is_trial !== undefined) cleanPayload.is_trial = Boolean(fullPayload.is_trial);
+    if (fullPayload.trial_used !== undefined) cleanPayload.trial_used = Boolean(fullPayload.trial_used);
+
+    // Sincroniza em paralelo na nuvem (/api/clients) para nós da nuvem e TV Boxes
+    fetchApi('/api/clients', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: profileId, email: cleanEmail, ...cleanPayload })
+    }).catch(() => {});
+
+    // Gravação garantida no Supabase PostgreSQL com confirmação .select()
+    let supaData: any[] | null = null;
+    let supaError: any = null;
+
+    const isUuid = Boolean(profileId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profileId));
+
+    if (isUuid) {
+      const res = await supabase
+        .from('profiles')
+        .update(cleanPayload)
+        .eq('id', profileId)
+        .select();
+      supaData = res.data;
+      supaError = res.error;
+    }
+
+    // Se não atualizou por UUID (ou não é UUID), tenta atualizar por e-mail
+    if ((!supaData || supaData.length === 0) && cleanEmail) {
+      const resEmail = await supabase
+        .from('profiles')
+        .update(cleanPayload)
+        .ilike('email', cleanEmail)
+        .select();
+      if (resEmail.data && resEmail.data.length > 0) {
+        supaData = resEmail.data;
+        supaError = resEmail.error;
+      } else if (!supaError && resEmail.error) {
+        supaError = resEmail.error;
+      }
+    }
+
+    // Se ainda não encontrou e temos e-mail, faz um upsert de segurança
+    if ((!supaData || supaData.length === 0) && cleanEmail) {
+      const upsertPayload = {
+        ...cleanPayload,
+        email: cleanEmail,
+        ...(isUuid ? { id: profileId } : {})
+      };
+      const resUpsert = await supabase
+        .from('profiles')
+        .upsert(upsertPayload, { onConflict: 'email' })
+        .select();
+      supaData = resUpsert.data;
+      supaError = resUpsert.error;
+    }
+
+    if (supaError) {
+      throw new Error(`Falha no Supabase [${supaError.code || 'RLS'}]: ${supaError.message}`);
+    }
+
+    if (!supaData || supaData.length === 0) {
+      throw new Error('O Supabase não confirmou a gravação do cliente (0 linhas afetadas no PostgreSQL). Execute FIX_SYNC_ADMIN.sql caso seja bloqueio de RLS.');
+    }
+
+    return supaData[0] as Profile;
   }, []);
 
   // Carregar perfis do Supabase + sincronizar novos cadastros e preservar edições feitas pelo Admin
@@ -946,6 +956,8 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
     const pollRemoteClients = async () => {
       if (isPolling) return;
+      // Pausa polling se o administrador estiver com modal de edição ou cadastro aberto
+      if (editingProfileRef.current !== null || newUserModalOpen) return;
       isPolling = true;
       try {
         const res = await fetchApi('/api/clients');
@@ -1219,9 +1231,10 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       setNotification({
         type: 'success',
         message: isCurrentlyPending
-          ? `Cadastro de ${profile.full_name || profile.email} aprovado com sucesso! Acesso liberado.`
-          : `Status de ${profile.full_name || profile.email} alterado para "${newStatus.toUpperCase()}". Sincronizado em tempo real com todos os dispositivos!`,
+          ? `Cadastro de ${profile.full_name || profile.email} aprovado com sucesso no Supabase! Acesso liberado.`
+          : `Status de ${profile.full_name || profile.email} alterado para "${newStatus.toUpperCase()}" e salvo no Supabase!`,
       });
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao atualizar status';
       setNotification({ type: 'error', message: msg });
@@ -1270,8 +1283,9 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       });
       setNotification({
         type: 'success',
-        message: `Assinatura de ${profile.full_name || profile.email} estendida em +${daysToAdd} dias!`,
+        message: `Assinatura de ${profile.full_name || profile.email} estendida em +${daysToAdd} dias e salva no Supabase!`,
       });
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao estender assinatura';
       setNotification({ type: 'error', message: msg });
@@ -1391,6 +1405,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         type: 'success',
         message: `Cliente ${profile.email} excluído com sucesso do banco e adicionado ao Anti-Fraude!`,
       });
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao excluir cliente';
       setNotification({ type: 'error', message: msg });
@@ -1490,7 +1505,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         admin_updated_at: new Date().toISOString(),
       };
 
-      // 1. Salva diretamente no Supabase profiles
+      // 1. Salva diretamente no Supabase profiles com .select() e verificação estrita
       let directSupaError = '';
       try {
         const { data: existing } = await supabase
@@ -1500,20 +1515,29 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
           .maybeSingle();
 
         if (existing?.id) {
-          const { error: updErr } = await supabase
+          const { data: updData, error: updErr } = await supabase
             .from('profiles')
             .update(profilePayload)
-            .eq('id', existing.id);
-          if (updErr) directSupaError = updErr.message;
+            .eq('id', existing.id)
+            .select();
+          if (updErr) {
+            directSupaError = updErr.message;
+          } else if (!updData || updData.length === 0) {
+            directSupaError = '0 linhas atualizadas no Supabase.';
+          }
         } else {
-          const { error: insErr } = await supabase
+          const { data: insData, error: insErr } = await supabase
             .from('profiles')
-            .insert({
+            .insert([{
               ...profilePayload,
-              id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'usr-' + Date.now(),
               created_at: new Date().toISOString(),
-            });
-          if (insErr) directSupaError = insErr.message;
+            }])
+            .select();
+          if (insErr) {
+            directSupaError = insErr.message;
+          } else if (!insData || insData.length === 0) {
+            directSupaError = '0 linhas inseridas no Supabase.';
+          }
         }
       } catch (errDb: any) {
         directSupaError = errDb?.message || String(errDb);
@@ -1748,13 +1772,29 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
     } catch {}
 
     // 3. Persiste no banco Supabase system_settings se acessível
+    let supaPixError = '';
     try {
-      await supabase.from('system_settings').upsert({
+      const { data: supaPixData, error: supaPixErr } = await supabase.from('system_settings').upsert({
         key: 'pix_config',
         value: pixConfig as any,
         updated_at: new Date().toISOString(),
+      }, { onConflict: 'key' }).select();
+      if (supaPixErr) {
+        supaPixError = supaPixErr.message;
+      } else if (!supaPixData || supaPixData.length === 0) {
+        supaPixError = 'O Supabase não confirmou a gravação do Pix.';
+      }
+    } catch (errDb: any) {
+      supaPixError = errDb?.message || String(errDb);
+    }
+
+    if (supaPixError) {
+      setNotification({
+        type: 'error',
+        message: `Aviso: Falha ao salvar Pix no Supabase: ${supaPixError}`,
       });
-    } catch {}
+      return;
+    }
 
     setPixConfigModalOpen(false);
     setNotification({
@@ -1836,8 +1876,9 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       });
       setNotification({
         type: 'success',
-        message: `Teste grátis de ${days} dias liberado para ${profile.full_name || profile.email}!`,
+        message: `Teste grátis de ${days} dias liberado para ${profile.full_name || profile.email} e salvo no Supabase!`,
       });
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao conceder teste';
       setNotification({ type: 'error', message: msg });
@@ -1956,36 +1997,8 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       const updatedEmail = editFormData.email.trim().toLowerCase() || editingProfile.email;
       const updatedWhatsapp = editFormData.whatsapp.trim() || undefined;
 
-      // 1. Atualiza imediatamente o estado na tela e no localStorage
-      setProfiles((prev) => {
-        const next = prev.map((item) => {
-          const isTarget =
-            item.id === editingProfile.id ||
-            (item.email && editingProfile.email && item.email.toLowerCase() === editingProfile.email.toLowerCase()) ||
-            (item.email && updatedEmail && item.email.toLowerCase() === updatedEmail.toLowerCase());
-
-          if (isTarget) {
-            return {
-              ...item,
-              full_name: updatedFullName,
-              email: updatedEmail,
-              plan_name: editFormData.plan,
-              max_screens: Number(editFormData.screens),
-              status: editFormData.status,
-              expires_at: finalExpires,
-              whatsapp: updatedWhatsapp,
-              is_trial: editFormData.isTrial,
-              admin_updated_at: nowStamp,
-            };
-          }
-          return item;
-        });
-        saveProfilesRegistry(next);
-        return next;
-      });
-
-      // 2. Persiste em segundo plano na nuvem e no Supabase com admin_updated_at
-      persistProfileToSupabase(editingProfile.id, {
+      // 1. Persiste de forma garantida e síncrona no Supabase PostgreSQL
+      const savedProfile = await persistProfileToSupabase(editingProfile.id, {
         full_name: updatedFullName || null,
         email: updatedEmail,
         plan_name: editFormData.plan,
@@ -1995,13 +2008,15 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         whatsapp: updatedWhatsapp || null,
         is_trial: editFormData.isTrial,
         admin_updated_at: nowStamp,
-      }).catch((e) => console.warn('Erro ao persistir na nuvem:', e));
+      });
 
+      // 2. Atualiza estado e recarrega do banco
       setNotification({
         type: 'success',
-        message: `Dados de ${updatedFullName || updatedEmail} salvos com sucesso! (${editFormData.plan} • ${editFormData.screens} telas)`,
+        message: `Dados de ${savedProfile.full_name || savedProfile.email} salvos com sucesso no Supabase! (${savedProfile.plan_name} • ${savedProfile.max_screens} telas)`,
       });
       setEditingProfile(null);
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao salvar alterações do cliente.';
       setNotification({ type: 'error', message: msg });
@@ -2094,8 +2109,9 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
 
       setNotification({
         type: 'success',
-        message: `Pagamento confirmado! Acesso de ${p.full_name || p.email} (${unlockedPlan}) desbloqueado por +30 dias!`,
+        message: `Pagamento confirmado! Acesso de ${p.full_name || p.email} (${unlockedPlan}) desbloqueado por +30 dias e salvo no Supabase!`,
       });
+      await loadProfiles();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Erro ao desbloquear cliente.';
       setNotification({ type: 'error', message: msg });
