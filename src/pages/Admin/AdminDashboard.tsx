@@ -47,11 +47,30 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAuthProfile } from '../../hooks/useAuthProfile';
 import type { Profile, ProfileStatus } from '../../types/supabase';
-import { DEFAULT_PLANS, getSavedPlans, savePlansConfig, type PlanTier } from '../../constants/plans';
+import { DEFAULT_PLANS, getSavedPlans, savePlansConfig, ensureFounderPlan, type PlanTier } from '../../constants/plans';
 import { generatePixPayload, getPixQrCodeUrl } from '../../utils/pix';
 import { fetchApi } from '../../lib/apiConfig';
 import SEO from '../Home/SEO';
 import { SpartanGoldenHelmetShield } from '../../components/SpartanGoldenShield';
+
+// Garantia de segurança contra ReferenceError de ensureFounderPlan
+const safeEnsureFounder = (list: any[]): PlanTier[] => {
+  if (typeof ensureFounderPlan === 'function') {
+    try {
+      return ensureFounderPlan(list);
+    } catch {}
+  }
+  if (!Array.isArray(list) || list.length === 0) return DEFAULT_PLANS;
+  if (!list.some((p) => p?.id === 'fundador' || (p?.name && String(p.name).toUpperCase().includes('FUNDADOR')))) {
+    const founder = DEFAULT_PLANS.find((p) => p.id === 'fundador') || DEFAULT_PLANS[1];
+    if (founder) {
+      const copy = [...list];
+      copy.splice(1, 0, founder);
+      return copy;
+    }
+  }
+  return list;
+};
 
 // Tipagem de Cobrança Pix
 interface PixCharge {
@@ -268,7 +287,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
           if (!val) continue;
 
           if (row.key === 'plans_config' && Array.isArray(val) && val.length > 0) {
-            const safe = ensureFounderPlan(val);
+            const safe = safeEnsureFounder(val);
             setPlans(safe);
             savePlansConfig(safe);
             localStorage.setItem('spartan_plans_saved_at', row.updated_at || new Date().toISOString());
@@ -1547,7 +1566,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
   const handleSavePlan = async (planId: string) => {
     setSavingPlanId(planId);
     try {
-      const safePlans = ensureFounderPlan(plans);
+      const safePlans = safeEnsureFounder(plans);
       setPlans(safePlans);
       savePlansConfig(safePlans);
       localStorage.setItem('spartan_plans_saved_at', new Date().toISOString());
