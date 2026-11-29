@@ -743,42 +743,59 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       // Unifica localList, cloudList e dbProfiles (Supabase) sem NUNCA descartar perfis salvos pelo Admin
       const clientMap = new Map<string, Profile>();
 
+      // Função auxiliar para encontrar chave existente por ID ou E-mail
+      const findExistingKey = (normEmail: string, rawId: string) => {
+        for (const [key, val] of clientMap.entries()) {
+          const vEmail = val.email ? val.email.toLowerCase().trim() : '';
+          const vId = val.id ? String(val.id).toLowerCase().trim() : '';
+          if (rawId && vId && rawId === vId) return key;
+          if (normEmail && vEmail && normEmail === vEmail) return key;
+        }
+        return null;
+      };
+
       // 1. Inicia com todos os clientes do cache local do navegador do Admin
       for (const lp of localList) {
-        const k = (lp.id || lp.email || '').toLowerCase().trim();
+        const normEmail = (lp.email || '').toLowerCase().trim();
+        const rawId = (lp.id || '').toLowerCase().trim();
+        const k = rawId || normEmail;
         if (k) clientMap.set(k, lp);
       }
 
       // 2. Mescla com os clientes da API em nuvem (/api/clients)
       for (const cp of cloudList) {
-        const k = (cp.id || cp.email || '').toLowerCase().trim();
+        const normEmail = (cp.email || '').toLowerCase().trim();
+        const rawId = (cp.id || '').toLowerCase().trim();
+        const k = rawId || normEmail;
         if (!k) continue;
-        const existing = clientMap.get(k);
-        if (!existing) {
+        const existingKey = findExistingKey(normEmail, rawId);
+        if (!existingKey) {
           clientMap.set(k, cp);
         } else {
+          const existing = clientMap.get(existingKey)!;
           const localAdminTime = existing.admin_updated_at ? new Date(existing.admin_updated_at).getTime() : 0;
           const cloudAdminTime = (cp.admin_updated_at || cp.updated_at) ? new Date(cp.admin_updated_at || cp.updated_at).getTime() : 0;
-          if (cloudAdminTime > localAdminTime) {
-            clientMap.set(k, { ...existing, ...cp });
-          } else {
-            clientMap.set(k, { ...cp, ...existing });
-          }
+          const merged = cloudAdminTime > localAdminTime ? { ...existing, ...cp } : { ...cp, ...existing };
+          if (existingKey !== k) clientMap.delete(existingKey);
+          clientMap.set(k, merged);
         }
       }
 
-      // 3. Mescla com linhas do Supabase se existirem
+      // 3. Mescla com linhas do Supabase se existirem (Supabase é a fonte oficial da verdade)
       const dbRows = Array.isArray(data) ? (data as Profile[]) : [];
       for (const dbP of dbRows) {
-        const k = (dbP.id || dbP.email || '').toLowerCase().trim();
-        if (!k) continue;
-        const existing = clientMap.get(k);
-        if (!existing) {
-          clientMap.set(k, dbP);
-        } else {
-          // Supabase é o banco de dados oficial e tem prioridade máxima sobre caches locais
-          clientMap.set(k, { ...existing, ...dbP });
+        const normEmail = (dbP.email || '').toLowerCase().trim();
+        const rawId = (dbP.id || '').toLowerCase().trim();
+        const canonicalKey = rawId || normEmail;
+        if (!canonicalKey) continue;
+
+        const existingKey = findExistingKey(normEmail, rawId);
+        if (existingKey && existingKey !== canonicalKey) {
+          clientMap.delete(existingKey);
         }
+        const existing = existingKey ? clientMap.get(existingKey) : undefined;
+        // Supabase é o banco de dados oficial e tem prioridade máxima sobre caches locais
+        clientMap.set(canonicalKey, existing ? { ...existing, ...dbP } : dbP);
       }
 
       // 4. Garante que os mockups essenciais existam
