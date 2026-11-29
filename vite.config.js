@@ -1,3 +1,4 @@
+// Cine Spartan Production Build Sync - 2026-11-28
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import legacy from '@vitejs/plugin-legacy'
