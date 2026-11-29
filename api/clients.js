@@ -62,12 +62,17 @@ function loadFromDisk() {
   // Garante coerência entre planos, quantidade de telas e vencimento automático (Trial / Assinatura)
   const nowMs = Date.now();
   memoryProfiles = memoryProfiles.map(p => {
-    const plan = String(p.plan_name || '').toUpperCase();
-    let screens = Number(p.max_screens || 1);
-    if (plan.includes('START') && screens > 1) screens = 1;
-    else if (plan.includes('FUNDADOR') && screens < 3) screens = 3;
-    else if (plan.includes('PRO') && screens > 2) screens = 2;
-    else if (plan.includes('BUSINESS') && screens < 5) screens = 5;
+    const rawScreens = Number(p.max_screens);
+    let screens;
+    if (!isNaN(rawScreens) && rawScreens >= 1) {
+      screens = rawScreens;
+    } else {
+      const plan = String(p.plan_name || '').toUpperCase();
+      if (plan.includes('BUSINESS')) screens = 5;
+      else if (plan.includes('FUNDADOR')) screens = 3;
+      else if (plan.includes('PRO')) screens = 2;
+      else screens = 1;
+    }
 
     const isMaster = p.email?.toLowerCase() === 'gleisson1984@gmail.com' || p.role === 'admin';
     const expMs = p.expires_at ? new Date(p.expires_at).getTime() : 0;
@@ -216,20 +221,16 @@ export default async function handler(req, res) {
       }
       const targetIsTrial = profile.is_trial !== undefined ? Boolean(profile.is_trial) : memoryProfiles[existingIdx].is_trial;
       const targetPlan = profile.plan_name || memoryProfiles[existingIdx].plan_name;
-      let targetScreens = profile.max_screens !== undefined ? Number(profile.max_screens) : memoryProfiles[existingIdx].max_screens;
-
-      // Sincroniza telas estritamente com o plano correspondente oficial (a menos que seja edição explícita do Admin)
-      if (!isExplicitAdminUpdate) {
+      const rawScreens = Number(profile.max_screens !== undefined ? profile.max_screens : memoryProfiles[existingIdx].max_screens);
+      let targetScreens;
+      if (!isNaN(rawScreens) && rawScreens >= 1) {
+        targetScreens = rawScreens;
+      } else {
         const cleanPlanUpper = String(targetPlan || '').toUpperCase();
-        if (cleanPlanUpper.includes('START')) {
-          targetScreens = 1;
-        } else if (cleanPlanUpper.includes('PRO')) {
-          targetScreens = 2;
-        } else if (cleanPlanUpper.includes('FUNDADOR')) {
-          targetScreens = 3;
-        } else if (cleanPlanUpper.includes('BUSINESS')) {
-          targetScreens = 5;
-        }
+        if (cleanPlanUpper.includes('BUSINESS')) targetScreens = 5;
+        else if (cleanPlanUpper.includes('FUNDADOR')) targetScreens = 3;
+        else if (cleanPlanUpper.includes('PRO')) targetScreens = 2;
+        else targetScreens = 1;
       }
 
       memoryProfiles[existingIdx] = {

@@ -789,16 +789,23 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
         }
       }
 
-      // 5. Filtra deletados, normaliza telas por plano e calcula status efetivo
+      // 5. Filtra deletados, prioriza telas do banco e calcula status efetivo
       const finalProfiles = Array.from(clientMap.values())
         .filter((c) => !isDeletedProfile(c))
         .map((p) => {
-          const planUpper = String(p.plan_name || '').toUpperCase();
-          let screens = Number(p.max_screens || 1);
-          if (planUpper.includes('START') && screens > 1) screens = 1;
-          else if (planUpper.includes('FUNDADOR') && screens < 3) screens = 3;
-          else if (planUpper.includes('PRO') && screens > 2) screens = 2;
-          else if (planUpper.includes('BUSINESS') && screens < 5) screens = 5;
+          // Prioriza SEMPRE o limite de telas vindo do banco se for um número válido >= 1
+          const rawScreens = Number(p.max_screens);
+          let screens: number;
+          if (!isNaN(rawScreens) && rawScreens >= 1) {
+            screens = rawScreens;
+          } else {
+            // Limite padrão do plano apenas como fallback quando vier nulo ou indefinido
+            const planUpper = String(p.plan_name || '').toUpperCase();
+            if (planUpper.includes('BUSINESS')) screens = 5;
+            else if (planUpper.includes('FUNDADOR')) screens = 3;
+            else if (planUpper.includes('PRO')) screens = 2;
+            else screens = 1;
+          }
 
           const isExp = p.role !== 'admin' && p.expires_at && new Date(p.expires_at).getTime() <= Date.now();
           const effectiveStatus: ProfileStatus = p.status === 'suspenso' ? 'suspenso' : (isExp && p.status === 'ativo' ? 'vencido' : p.status);
@@ -2046,12 +2053,15 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       const unlockedScreens = foundPlanObj ? foundPlanObj.screens : (planUpper.includes('BUSINESS') ? 5 : planUpper.includes('FUNDADOR') ? 3 : planUpper.includes('PRO') ? 2 : 1);
       const planAmount = foundPlanObj?.monthlyPrice || 59.9;
 
+      const rawCurrentScreens = Number(p.max_screens);
+      const effectiveScreens = (!isNaN(rawCurrentScreens) && rawCurrentScreens >= 1) ? rawCurrentScreens : unlockedScreens;
+
       await persistProfileToSupabase(p.id, {
         status: 'ativo',
         is_trial: false,
         trial_used: true,
         plan_name: unlockedPlan,
-        max_screens: unlockedScreens,
+        max_screens: effectiveScreens,
         expires_at: newExpiryIso,
       });
 
@@ -2065,7 +2075,7 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
               is_trial: false,
               trial_used: true,
               plan_name: unlockedPlan,
-              max_screens: unlockedScreens,
+              max_screens: effectiveScreens,
               expires_at: newExpiryIso,
               admin_updated_at: nowStamp,
             };
