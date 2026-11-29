@@ -1,4 +1,4 @@
-# WeFlix — Movie & TV Streaming App
+# CineSpartan — Movie & TV Streaming App
 
 A modern movie and TV show streaming discovery app built with **React 18**, **Vite**, and **Tailwind CSS**. Browse trending content, filter by genre, search across titles, and watch directly in-browser — all powered by the TMDB API.
 
