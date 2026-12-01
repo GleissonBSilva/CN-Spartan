@@ -132,12 +132,31 @@ export default async function handler(req, res) {
   const forwarded = req.headers['x-forwarded-for'];
   const clientIp = forwarded ? forwarded.split(',')[0].trim() : (req.socket?.remoteAddress || '127.0.0.1');
 
+  const OFFICIAL_GITHUB_APK_URL =
+    'https://github.com/GleissonBSilva/CN-Spartan/releases/latest/download/CineSpartan.apk';
+
+  const normalizeApkUrl = (u) => {
+    if (!u || typeof u !== 'string') return OFFICIAL_GITHUB_APK_URL;
+    const t = u.trim();
+    if (
+      !t ||
+      t.includes('.vercel.app/cinespartan.apk') ||
+      t.includes('.vercel.app/CineSpartan') ||
+      t.includes('.vercel.app/downloads/') ||
+      t === '/cinespartan.apk' ||
+      t === '/downloads/CineSpartan.apk'
+    ) {
+      return OFFICIAL_GITHUB_APK_URL;
+    }
+    return t;
+  };
+
   // Configuração padrão oficial Spartan
   let config = {
     minVersion: '1.0.0',
     latestVersion: '1.0.0',
     forceUpdate: false,
-    apkDownloadUrl: 'https://cn-spartan.vercel.app/cinespartan.apk',
+    apkDownloadUrl: OFFICIAL_GITHUB_APK_URL,
     maintenanceMode: false,
     maintenanceMessage: 'Estamos realizando melhorias programadas nos servidores do Cine Spartan. O aplicativo retornará em instantes!',
     updateMessage: 'Uma nova versão com melhorias e correções obrigatórias está disponível. Atualize seu aplicativo para continuar assistindo.',
@@ -230,6 +249,7 @@ export default async function handler(req, res) {
     }
   }
 
+  config.apkDownloadUrl = normalizeApkUrl(config.apkDownloadUrl);
   config.plansConfig = ensureFounderInPlans(config.plansConfig);
 
   // 4. Retorna a configuração e o IP do cliente

@@ -28,6 +28,10 @@ dist-ssr
 *.zip
 scratch/
 public/originals/
+public/*.apk
+public/downloads/*.apk
+*.apk
+releases/
 media-src/
 android/local.properties
 local.properties

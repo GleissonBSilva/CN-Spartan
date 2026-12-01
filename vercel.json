@@ -1,4 +1,21 @@
 {
+  "redirects": [
+    {
+      "source": "/cinespartan.apk",
+      "destination": "https://github.com/GleissonBSilva/CN-Spartan/releases/latest/download/CineSpartan.apk",
+      "permanent": false
+    },
+    {
+      "source": "/CineSpartan-TVBox.apk",
+      "destination": "https://github.com/GleissonBSilva/CN-Spartan/releases/latest/download/CineSpartan.apk",
+      "permanent": false
+    },
+    {
+      "source": "/downloads/CineSpartan.apk",
+      "destination": "https://github.com/GleissonBSilva/CN-Spartan/releases/latest/download/CineSpartan.apk",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/sw.js",

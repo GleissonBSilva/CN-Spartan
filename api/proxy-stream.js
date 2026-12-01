@@ -61,9 +61,8 @@ export default async function handler(req, res) {
 
     if (isM3u8) {
       res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0, s-maxage=0');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
+      // Cache curto compartilhado na CDN Edge (evita N invocações simultâneas no mesmo canal sem atrasar o ao vivo)
+      res.setHeader('Cache-Control', 'public, max-age=1, s-maxage=2, stale-while-revalidate=4');
 
       const text = await response.text();
 
@@ -77,9 +76,7 @@ export default async function handler(req, res) {
           } catch {
             fullUrl = trimmed;
           }
-          const isChildM3u8 = fullUrl.includes('.m3u8');
-          const cacheBust = isChildM3u8 ? `&_t=${Date.now()}` : '';
-          return `/api/proxy-stream?url=${encodeURIComponent(fullUrl)}${cacheBust}`;
+          return `/api/proxy-stream?url=${encodeURIComponent(fullUrl)}`;
         }
         if (trimmed.startsWith('#EXT') && trimmed.includes('URI="')) {
           return trimmed.replace(/URI="([^"]+)"/g, (match, p1) => {
@@ -90,9 +87,7 @@ export default async function handler(req, res) {
             } catch {
               fullUrl = p1;
             }
-            const isChildM3u8 = fullUrl.includes('.m3u8');
-            const cacheBust = isChildM3u8 ? `&_t=${Date.now()}` : '';
-            return `URI="/api/proxy-stream?url=${encodeURIComponent(fullUrl)}${cacheBust}"`;
+            return `URI="/api/proxy-stream?url=${encodeURIComponent(fullUrl)}"`;
           });
         }
         return line;
@@ -101,8 +96,8 @@ export default async function handler(req, res) {
       return res.status(200).send(rewritten);
     } else {
       res.setHeader('Content-Type', contentType || 'video/MP2T');
-      // Permite que a Edge CDN da Vercel armazene os segmentos .ts em cache global
-      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=300');
+      // Permite que a Edge CDN armazene os segmentos .ts imutáveis em cache global
+      res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=600, stale-while-revalidate=1200');
 
       const contentLength = response.headers.get('content-length');
       if (contentLength) {

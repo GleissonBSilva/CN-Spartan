@@ -210,7 +210,7 @@ function apiServerlessPlugin() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: './',
+  base: process.env.CAPACITOR_BUILD === 'true' ? './' : '/',
   plugins: [
     react(),
     legacy({

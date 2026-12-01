@@ -3,11 +3,13 @@ import { CURRENT_APP_VERSION, isVersionOlder } from '../config/appVersion';
 import { Capacitor } from '@capacitor/core';
 import { supabase } from '../lib/supabase';
 
+import { PROD_API_ORIGINS } from '../lib/apiConfig';
+
 const CONFIG_URLS = [
   '/api/app-config',
-  'https://cn-spartan.vercel.app/api/app-config',
+  ...PROD_API_ORIGINS.map((origin) => `${origin}/api/app-config`),
   '/app-config.json',
-  'https://cn-spartan.vercel.app/app-config.json'
+  ...PROD_API_ORIGINS.map((origin) => `${origin}/app-config.json`)
 ];
 
 // Flag para evitar consultas repetidas se a tabela system_settings ainda não tiver sido criada

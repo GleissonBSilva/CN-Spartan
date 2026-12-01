@@ -4,6 +4,7 @@ import { FaDownload, FaSyncAlt, FaShieldAlt, FaTools, FaWhatsapp } from 'react-i
 import { CURRENT_APP_VERSION } from '../config/appVersion';
 import { Capacitor } from '@capacitor/core';
 import { isTvBoxOrApk } from '../hooks/useAppUpdateGuard';
+import { normalizeApkDownloadUrl } from '../lib/apiConfig';
 
 const ForceUpdateModal = ({ reason, config, onRecheck }) => {
   const shouldSkip = reason === 'UPDATE_REQUIRED' && !isTvBoxOrApk();
@@ -34,7 +35,7 @@ const ForceUpdateModal = ({ reason, config, onRecheck }) => {
   }
 
   const handleDownload = () => {
-    const url = config?.apkDownloadUrl || 'https://cn-spartan.vercel.app/downloads/CineSpartan.apk';
+    const url = normalizeApkDownloadUrl(config?.apkDownloadUrl);
     window.open(url, '_system');
   };
 

@@ -13,7 +13,8 @@ import {
   FaMobileAlt,
   FaFilm
 } from 'react-icons/fa';
-import { BiTv, BiMobile, BiLaptop } from 'react-icons/bi';
+import { BiTv } from 'react-icons/bi';
+import { OFFICIAL_APK_DOWNLOAD_URL } from '../lib/apiConfig';
 
 export default function DownloadAppModal({ isOpen, onClose }) {
   const [activeTab, setActiveTab] = useState('android');
@@ -21,9 +22,11 @@ export default function DownloadAppModal({ isOpen, onClose }) {
 
   if (!isOpen) return null;
 
-  const downloadUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/downloads/CineSpartan.apk`
-    : 'https://cn-spartan.vercel.app/downloads/CineSpartan.apk';
+  const downloadUrl = OFFICIAL_APK_DOWNLOAD_URL;
+  const webAccessUrl =
+    typeof window !== 'undefined' && window.location?.origin && !window.location.origin.includes('localhost')
+      ? window.location.origin
+      : 'https://cn-spartan.pages.dev';
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(downloadUrl);
@@ -134,7 +137,9 @@ export default function DownloadAppModal({ isOpen, onClose }) {
               </div>
 
               <a
-                href="/downloads/CineSpartan.apk"
+                href={downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 download="CineSpartan.apk"
                 className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95"
               >
@@ -182,7 +187,9 @@ export default function DownloadAppModal({ isOpen, onClose }) {
               </div>
 
               <a
-                href="/downloads/CineSpartan.apk"
+                href={downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 download="CineSpartan.apk"
                 className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95 shrink-0"
               >
@@ -267,7 +274,9 @@ export default function DownloadAppModal({ isOpen, onClose }) {
               </div>
 
               <a
-                href="/downloads/CineSpartan.apk"
+                href={downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
                 download="CineSpartan.apk"
                 className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95 shrink-0"
               >
@@ -289,7 +298,7 @@ export default function DownloadAppModal({ isOpen, onClose }) {
               </p>
               <ol className="space-y-1.5 text-xs text-gray-300 list-decimal list-inside pl-1">
                 <li>Abra o navegador da sua TV (<b>Internet</b> na Samsung ou <b>Web Browser</b> na LG).</li>
-                <li>Acesse o endereço: <span className="font-mono text-red-400 font-bold select-all">https://cn-spartan.vercel.app</span></li>
+                <li>Acesse o endereço: <span className="font-mono text-red-400 font-bold select-all">{webAccessUrl}</span></li>
                 <li>Adicione a página aos <b>Favoritos</b> ou à <b>Tela Inicial</b> da TV.</li>
               </ol>
             </div>

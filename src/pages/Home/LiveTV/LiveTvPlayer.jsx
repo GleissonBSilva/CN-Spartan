@@ -17,20 +17,16 @@ import {
   FaTrash
 } from 'react-icons/fa';
 
-// Helper to route external streams without CORS through our same-origin stream proxy
-const isNativePlatform = () => {
-  if (typeof window === 'undefined') return false;
-  return Boolean(
-    window?.Capacitor?.isNativePlatform?.() === true ||
-    window?.Capacitor?.getPlatform?.() === 'android' ||
-    window?.Capacitor?.getPlatform?.() === 'ios' ||
-    window.location.protocol === 'capacitor:' ||
-    (window.location.hostname === 'localhost' && !window.location.port)
-  );
-};
+import { isNativePlatform, PROD_API_ORIGIN } from '../../../lib/apiConfig';
+
+const STREAM_PROXY_ENV =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_STREAM_PROXY_URL
+    ? String(import.meta.env.VITE_STREAM_PROXY_URL).replace(/\/+$/, '')
+    : '';
 
 const getProxyBase = () => {
-  return isNativePlatform() ? 'https://cn-spartan.vercel.app/api/proxy-stream' : '/api/proxy-stream';
+  if (STREAM_PROXY_ENV) return STREAM_PROXY_ENV;
+  return isNativePlatform() ? `${PROD_API_ORIGIN}/api/proxy-stream` : '/api/proxy-stream';
 };
 
 const resolveStreamUrl = (url, forceProxy = false) => {
@@ -52,31 +48,15 @@ const resolveStreamUrl = (url, forceProxy = false) => {
     return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
 
-  // Pluto TV / jmp2.uk sempre exigem proxy devido ao cabeçalho CORS restrito do servidor
+  // Pluto TV / jmp2.uk sempre exigem proxy devido ao cabeçalho Origin/CORS restrito do servidor
   if (url.includes('jmp2.uk') || url.includes('pluto.tv')) {
     return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
 
-  // No navegador web (HTTPS), streams HTTP puros ou com CORS restrito precisam de proxy
-  if (!isNative) {
-    if (
-      url.startsWith('http://') ||
-      url.includes('45.185.') ||
-      url.includes('64.31.') ||
-      url.includes('170.83.') ||
-      url.includes('138.204.') ||
-      url.includes('acaidopt.org') ||
-      url.includes('tvcultura') ||
-      url.includes('zoeweb.tv') ||
-      url.includes('amagi.tv') ||
-      url.includes('wurl.tv') ||
-      url.includes(':8000') ||
-      url.includes(':2082') ||
-      url.includes(':8080') ||
-      url.includes(':8083')
-    ) {
-      return `${proxyBase}?url=${encodeURIComponent(url)}`;
-    }
+  // No navegador web (HTTPS), apenas streams HTTP puros (Mixed Content) entram no proxy de imediato;
+  // streams HTTPS tentam conexão direta na CDN primeiro (custo zero de banda) e fazem fallback automático se houver bloqueio CORS.
+  if (!isNative && url.startsWith('http://')) {
+    return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
 
   return url;
