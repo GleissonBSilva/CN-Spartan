@@ -691,6 +691,7 @@ export const AuthProfileProvider: React.FC<{ children: React.ReactNode }> = ({ c
       }
     };
 
+    let tickCount = 0;
     const interval = setInterval(() => {
       setNowTick(Date.now());
       const currentProf = profileRef.current;
@@ -706,7 +707,11 @@ export const AuthProfileProvider: React.FC<{ children: React.ReactNode }> = ({ c
           }
         }
       }
-      checkCloudStatus();
+      tickCount += 1;
+      // Sincroniza com a API da Vercel a cada 60s apenas quando a tela está visível
+      if (tickCount % 4 === 0 && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        checkCloudStatus();
+      }
     }, 15000);
 
     // Verificação inicial rápida

@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 .env
+.vercel
 dist
 dist-ssr
 *.local
@@ -35,3 +36,5 @@ releases/
 media-src/
 android/local.properties
 local.properties
+.vercel
+.env*

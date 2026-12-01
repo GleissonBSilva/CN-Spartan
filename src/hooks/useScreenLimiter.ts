@@ -91,7 +91,7 @@ const normalizeDeviceEntry = (raw: any): ActiveDevice | null => {
   };
 };
 
-const INACTIVE_TIMEOUT_MS = 65 * 1000; // 65 segundos sem ping = dispositivo fechado/inativo
+const INACTIVE_TIMEOUT_MS = 150 * 1000; // 150 segundos sem ping = dispositivo fechado/inativo
 
 export function useScreenLimiter(isPlaying: boolean = true) {
   const { user, profile, isAdmin } = useAuthProfile();
@@ -307,10 +307,10 @@ export function useScreenLimiter(isPlaying: boolean = true) {
     // Registro inicial
     syncSessionsRef.current(true);
 
-    // Intervalo de batimento cardíaco (25s)
+    // Intervalo de batimento cardíaco (60s para preservar franquia de Edge Requests)
     heartbeatTimerRef.current = setInterval(() => {
       syncSessionsRef.current(true);
-    }, 25000);
+    }, 60000);
 
     // Desregistrar ao sair da página / fechar navegador
     const handleUnload = () => {

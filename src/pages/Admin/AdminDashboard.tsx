@@ -1140,9 +1140,13 @@ export default function AdminDashboard({ defaultTab = 'overview' }: AdminDashboa
       }
     };
 
-    // Executa imediatamente e a cada 4 segundos
+    // Executa imediatamente e a cada 30 segundos apenas com a aba visível (evita estourar Edge Requests da Vercel)
     pollRemoteClients();
-    const timer = setInterval(pollRemoteClients, 4000);
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        pollRemoteClients();
+      }
+    }, 30000);
 
     // Quando o usuário foca na tela ou retorna para a aba
     const handleFocus = () => pollRemoteClients();
