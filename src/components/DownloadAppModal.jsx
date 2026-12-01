@@ -23,7 +23,10 @@ export default function DownloadAppModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   const downloadUrl = OFFICIAL_APK_DOWNLOAD_URL;
-  const webAccessUrl = 'https://cn-spartan.vercel.app';
+  const webAccessUrl =
+    typeof window !== 'undefined' && window.location?.origin && !window.location.origin.includes('localhost')
+      ? window.location.origin
+      : 'https://cn-spartan.pages.dev';
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(downloadUrl);
