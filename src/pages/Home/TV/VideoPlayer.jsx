@@ -22,6 +22,11 @@ import {
 } from '../../../lib/mediaPreferences';
 
 // Servidores Spartan verificados e limpos (sem EmbedSu)
+const serverShortLabel = (srv) => {
+  const m = /^SuperFlix.*BR (\d)/.exec(srv.name);
+  return m ? `SuperFlix ${m[1]}` : srv.name.replace(/\s*\(.*\)/, '').trim();
+};
+
 const SERVERS = [
   {
     id: 'superflix',
@@ -240,24 +245,7 @@ const VideoPlayer = ({
 
   const handleNextServer = (e) => {
     if (e) e.stopPropagation();
-    const sameLangCandidates = SERVERS.map((s, idx) => ({ s, idx })).filter(
-      ({ s, idx }) =>
-        idx !== sourceIdx &&
-        s.isDubbed === activeServer.isDubbed &&
-        serverHealthMap[s.id] !== false
-    );
-    let next = (sourceIdx + 1) % SERVERS.length;
-    if (sameLangCandidates.length > 0) {
-      next = sameLangCandidates[0].idx;
-    } else {
-      for (let i = 0; i < SERVERS.length; i++) {
-        const candidateIdx = (sourceIdx + 1 + i) % SERVERS.length;
-        if (serverHealthMap[SERVERS[candidateIdx].id] !== false) {
-          next = candidateIdx;
-          break;
-        }
-      }
-    }
+    const next = (sourceIdx + 1) % SERVERS.length;
     setSourceIdx(next);
     setHasStarted(true);
     showToast(`Rota ativa: ${SERVERS[next].name}`);
@@ -608,10 +596,12 @@ const VideoPlayer = ({
               <button
                 type="button"
                 onClick={handleNextServer}
-                className="p-2 rounded-xl bg-black/65 hover:bg-white/15 text-gray-300 hover:text-white border border-white/10 backdrop-blur-md transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                title="Alternar rota reserva"
+                className="flex items-center px-2.5 py-2 rounded-xl bg-black/65 hover:bg-white/15 text-gray-300 hover:text-white border border-white/10 backdrop-blur-md transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                title="Trocar Servidor"
               >
                 <FaSyncAlt className="text-xs" />
+                <span className="ml-1.5 text-[11px] font-semibold hidden sm:inline">Trocar Servidor: {serverShortLabel(activeServer)}</span>
+                <span className="ml-1.5 text-[11px] font-semibold sm:hidden">{serverShortLabel(activeServer)}</span>
               </button>
             )}
 
