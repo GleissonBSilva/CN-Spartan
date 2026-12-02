@@ -6,14 +6,16 @@ import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import SubscriptionLockGate from '../../../components/SubscriptionLockGate';
 import { useScreenLimiter } from '../../../hooks/useScreenLimiter';
 import { fetchApi } from '../../../lib/apiConfig';
+import AudioSubtitleSelector from '../../../components/AudioSubtitleSelector';
+import { setPreferredAudioLang, setSubtitlesEnabled } from '../../../lib/mediaPreferences';
 
 // Servidores Spartan verificados e catalogados por qualidade e idioma real
 const SERVERS = [
   {
     id: 'superflix',
     isDubbed: true,
-    name: '🍿 SuperFlix (Dublado BR 1)',
-    shortName: '🍿 Dublado 1',
+    name: 'Dublado BR 1 (SuperFlix)',
+    shortName: 'Dublado BR 1 (SuperFlix)',
     badge: '100% Dublado BR',
     desc: 'Áudio nativo 100% dublado em Português-BR (SuperFlix Principal)',
     url: (id) => `https://superflixapi.lat/filme/${id}`
@@ -21,8 +23,8 @@ const SERVERS = [
   {
     id: 'superflix_lat',
     isDubbed: true,
-    name: '🇧🇷 SuperFlix (Dublado BR 2)',
-    shortName: '🇧🇷 Dublado 2',
+    name: 'Dublado BR 2 (Backup)',
+    shortName: 'Dublado BR 2 (Backup)',
     badge: '100% Dublado BR',
     desc: 'Áudio nativo 100% dublado em Português-BR (SuperFlix Reserva)',
     url: (id) => `https://superflixapi.boats/filme/${id}`
@@ -30,38 +32,47 @@ const SERVERS = [
   {
     id: 'vidlink',
     isDubbed: false,
-    name: '⭐ VidLink (Original HD)',
-    shortName: '⭐ Original HD',
-    badge: 'Áudio Original HD',
-    desc: 'Áudio original em Ultra HD / 4K sem anúncios (VidLink)',
+    name: 'Original / Legendado (VidLink)',
+    shortName: 'Original / Legendado (VidLink)',
+    badge: 'Original / Legendado',
+    desc: 'Áudio original e legendas integradas em Ultra HD (VidLink)',
     url: (id) => `https://vidlink.pro/movie/${id}?autoplay=true&primaryColor=ef4444&secondaryColor=1f2937&icons=vid`
+  },
+  {
+    id: 'vidsrc_xyz',
+    isDubbed: false,
+    name: 'VidSrc XYZ (Backup)',
+    shortName: 'VidSrc XYZ',
+    badge: 'Backup Internacional',
+    desc: 'Servidor confiável de backup para títulos diversos (VidSrc XYZ)',
+    url: (id) => `https://vidsrc.xyz/embed/movie/${id}`
+  },
+  {
+    id: 'autoembed',
+    isDubbed: false,
+    name: 'AutoEmbed HD (Backup)',
+    shortName: 'AutoEmbed',
+    badge: 'Backup Multi-Fonte',
+    desc: 'Servidor multi-fontes estável de contingência (AutoEmbed)',
+    url: (id) => `https://player.autoembed.cc/embed/movie/${id}`
   },
   {
     id: 'multiembed',
     isDubbed: false,
-    name: '📺 MultiEmbed',
-    shortName: '📺 MultiEmbed',
+    name: 'MultiEmbed (Backup)',
+    shortName: 'MultiEmbed',
     badge: 'Multi-Fonte',
     desc: 'Servidor alternativo multi-fontes com legendas (MultiEmbed)',
     url: (id) => `https://multiembed.mov/?video_id=${id}&tmdb=1`
   },
   {
-    id: 'embedsu',
-    isDubbed: false,
-    name: '🎬 EmbedSu HD',
-    shortName: '🎬 EmbedSu',
-    badge: 'Reserva HD',
-    desc: 'Servidor reserva em alta definição (EmbedSu)',
-    url: (id) => `https://embed.su/embed/movie/${id}`
-  },
-  {
     id: 'vidsrc',
     isDubbed: false,
-    name: '⚡ VidSrc Fast',
-    shortName: '⚡ VidSrc',
+    name: 'VidSrc Me (Backup)',
+    shortName: 'VidSrc Me',
     badge: 'Reserva',
-    desc: 'Servidor reserva rápido (VidSrc)',
-    url: (id) => `https://vidsrc.sh/embed/movie?tmdb=${id}`
+    desc: 'Servidor reserva rápido (VidSrc Me)',
+    url: (id) => `https://vidsrc.me/embed/movie?tmdb=${id}`
   }
 ];
 
@@ -215,16 +226,30 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
         }
     };
 
-    // Selecionar Servidor Direto
+    // Selecionar Servidor Direto (sincronizado com AudioSubtitleSelector)
     const handleSelectServer = (idx) => {
         setIsPlayingTrailer(false);
         setSourceIdx(idx);
         setHasStarted(true);
+        const srv = SERVERS[idx];
         try {
             localStorage.setItem('cinespartan_preferred_server_idx', String(idx));
+            if (srv) {
+                setPreferredAudioLang(srv.isDubbed ? 'pt-BR' : 'en');
+            }
         } catch {}
-        showToast(`Conectado ao ${SERVERS[idx].name}`);
+        if (srv) {
+            showToast(`Conectado ao ${srv.name}`);
+        }
     };
+
+    const selectorAudioOptions = [
+        { id: 0, label: 'Dublado BR 1 (SuperFlix)', lang: 'pt-BR' },
+        { id: 1, label: 'Dublado BR 2 (Backup)', lang: 'pt-BR' },
+        { id: 2, label: 'Original / Legendado (VidLink)', lang: 'en' },
+        { id: 3, label: 'VidSrc XYZ (Backup)', lang: 'en' },
+        { id: 4, label: 'AutoEmbed HD (Backup)', lang: 'en' },
+    ];
 
     // Alternar servidor reserva se necessário (prioriza servidores online verificados)
     const handleNextServer = () => {
@@ -439,10 +464,11 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
                                     ? 'bg-red-600 text-white shadow-red-900/50 ring-2 ring-white/20'
                                     : 'bg-black/60 hover:bg-black/90 text-gray-300 hover:text-white border border-white/15 backdrop-blur-md'
                             }`}
-                            title="Assistir Dublado em Português (SuperFlix Principal)"
+                            title="Assistir em Dublado BR 1 (SuperFlix)"
                         >
                             <FaVolumeUp className="text-[10px] sm:text-xs" />
-                            <span>🇧🇷 Dublado 1</span>
+                            <span className="sm:hidden">Dublado BR 1</span>
+                            <span className="hidden sm:inline">Dublado BR 1 (SuperFlix)</span>
                         </button>
 
                         <button
@@ -453,10 +479,11 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
                                     ? 'bg-red-600 text-white shadow-red-900/50 ring-2 ring-white/20'
                                     : 'bg-black/60 hover:bg-black/90 text-gray-300 hover:text-white border border-white/15 backdrop-blur-md'
                             }`}
-                            title="Assistir Dublado em Português (SuperFlix Reserva)"
+                            title="Assistir em Dublado BR 2 (Backup)"
                         >
                             <FaVolumeUp className="text-[10px] sm:text-xs" />
-                            <span>🇧🇷 Dublado 2</span>
+                            <span className="sm:hidden">Dublado BR 2</span>
+                            <span className="hidden sm:inline">Dublado BR 2 (Backup)</span>
                         </button>
 
                         <button
@@ -467,11 +494,11 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
                                     ? 'bg-amber-500 text-black shadow-amber-900/50 ring-2 ring-white/20 font-black'
                                     : 'bg-black/60 hover:bg-black/90 text-gray-300 hover:text-white border border-white/15 backdrop-blur-md'
                             }`}
-                            title="Assistir com Áudio Original HD / Legendas (VidLink)"
+                            title="Assistir Original / Legendado (VidLink)"
                         >
-                            <FaFilm className="text-[10px] sm:text-xs" />
-                            <span className="sm:hidden">Original HD</span>
-                            <span className="hidden sm:inline">Original HD (VidLink)</span>
+                            <FaClosedCaptioning className="text-[10px] sm:text-xs" />
+                            <span className="sm:hidden">Original (VidLink)</span>
+                            <span className="hidden sm:inline">Original / Legendado (VidLink)</span>
                         </button>
 
                         {trailer && (
@@ -646,9 +673,10 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
                         <iframe
                             key={`${movieId}-${isPlayingTrailer ? 'trailer' : activeServer.id}`}
                             src={iframeSrc}
-                            allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *; screen-wake-lock *; display-capture *"
+                            allowFullScreen
+                            allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                             title={title || 'Player de Filme'}
-                            referrerPolicy="origin"
+                            referrerPolicy="no-referrer"
                             className="w-full h-full border-0"
                             style={{ userSelect: 'none' }}
                         />
@@ -718,15 +746,27 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
                         </div>
                     </div>
 
-                    {/* Status 100% condizente com o selecionado */}
-                    <div className="text-[11px] text-gray-400">
-                        {isPlayingTrailer ? (
-                            <span className="text-blue-400 font-semibold">🎬 Reproduzindo Trailer Oficial (YouTube)</span>
-                        ) : activeServer.isDubbed ? (
-                            <span className="text-emerald-400 font-semibold">✓ Áudio nativo 100% dublado em Português-BR ({activeServer.name})</span>
-                        ) : (
-                            <span className="text-amber-300 font-semibold">✓ Áudio original em alta definição / legendado ({activeServer.name})</span>
-                        )}
+                    {/* Seletor Áudio e Legendas sincronizado + Status atual */}
+                    <div className="flex items-center gap-2.5 ml-auto flex-wrap">
+                        <div className="text-[11px] text-gray-400">
+                            {isPlayingTrailer ? (
+                                <span className="text-blue-400 font-semibold">🎬 Reproduzindo Trailer Oficial (YouTube)</span>
+                            ) : activeServer.isDubbed ? (
+                                <span className="text-emerald-400 font-semibold">✓ {activeServer.name}</span>
+                            ) : (
+                                <span className="text-amber-300 font-semibold">✓ {activeServer.name}</span>
+                            )}
+                        </div>
+
+                        <AudioSubtitleSelector
+                            audioOptions={selectorAudioOptions}
+                            activeAudioId={sourceIdx < selectorAudioOptions.length ? sourceIdx : 2}
+                            onSelectAudio={(opt) => handleSelectServer(Number(opt.id))}
+                            subtitleOptions={[]}
+                            activeSubtitleId={-1}
+                            onSelectSubtitle={() => setSubtitlesEnabled(false)}
+                            compact
+                        />
                     </div>
                 </div>
             </div>

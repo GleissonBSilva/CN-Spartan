@@ -26,17 +26,19 @@ export async function onRequest(context) {
           { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/serie/${id}/${s}/${e}` },
           { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/serie/${id}/${s}/${e}` },
           { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/tv/${id}/${s}/${e}` },
+          { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
+          { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/tv/${id}/${s}/${e}` },
           { id: 'multiembed', dubbed: false, url: `https://multiembed.mov/?video_id=${id}&tmdb=1&s=${s}&e=${e}` },
-          { id: 'embedsu', dubbed: false, url: `https://embed.su/embed/tv/${id}/${s}/${e}` },
-          { id: 'vidsrc', dubbed: false, url: `https://vidsrc.sh/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
+          { id: 'vidsrc', dubbed: false, url: `https://vidsrc.me/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
         ]
       : [
           { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/filme/${id}` },
           { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/filme/${id}` },
           { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/movie/${id}` },
+          { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/movie/${id}` },
+          { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/movie/${id}` },
           { id: 'multiembed', dubbed: false, url: `https://multiembed.mov/?video_id=${id}&tmdb=1` },
-          { id: 'embedsu', dubbed: false, url: `https://embed.su/embed/movie/${id}` },
-          { id: 'vidsrc', dubbed: false, url: `https://vidsrc.sh/embed/movie?tmdb=${id}` },
+          { id: 'vidsrc', dubbed: false, url: `https://vidsrc.me/embed/movie?tmdb=${id}` },
         ];
 
   const results = await Promise.all(
@@ -49,7 +51,6 @@ export async function onRequest(context) {
           method: 'HEAD',
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-            Referer: `${reqUrl.origin}/`,
           },
           signal: controller.signal,
         }).finally(() => clearTimeout(timeoutId));

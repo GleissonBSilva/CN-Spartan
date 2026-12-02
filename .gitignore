@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 .env
 .vercel
+.wrangler
 dist
 dist-ssr
 *.local
