@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, memo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
 import PropTypes from 'prop-types';
 import Hls from 'hls.js';
 import {
@@ -14,10 +14,19 @@ import {
   FaStepForward,
   FaStepBackward,
   FaExternalLinkAlt,
-  FaTrash
+  FaTrash,
 } from 'react-icons/fa';
-
 import { isNativePlatform, PROD_API_ORIGIN } from '../../../lib/apiConfig';
+import AudioSubtitleSelector from '../../../components/AudioSubtitleSelector';
+import {
+  getPreferredAudioLang,
+  setPreferredAudioLang,
+  getSubtitlesEnabled,
+  setSubtitlesEnabled,
+  getPreferredSubtitleLang,
+  langMatchesPreference,
+  formatTrackLabel,
+} from '../../../lib/mediaPreferences';
 
 const STREAM_PROXY_ENV =
   typeof import.meta !== 'undefined' && import.meta.env?.VITE_STREAM_PROXY_URL
@@ -31,7 +40,6 @@ const getProxyBase = () => {
 
 const resolveStreamUrl = (url, forceProxy = false) => {
   if (!url) return '';
-  // Se for embed (iframe / youtube / multiembed), mantém direto
   if (
     url.includes('youtube.com') ||
     url.includes('embed') ||
@@ -48,13 +56,10 @@ const resolveStreamUrl = (url, forceProxy = false) => {
     return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
 
-  // Pluto TV / jmp2.uk sempre exigem proxy devido ao cabeçalho Origin/CORS restrito do servidor
   if (url.includes('jmp2.uk') || url.includes('pluto.tv')) {
     return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
 
-  // No navegador web (HTTPS), apenas streams HTTP puros (Mixed Content) entram no proxy de imediato;
-  // streams HTTPS tentam conexão direta na CDN primeiro (custo zero de banda) e fazem fallback automático se houver bloqueio CORS.
   if (!isNative && url.startsWith('http://')) {
     return `${proxyBase}?url=${encodeURIComponent(url)}`;
   }
@@ -66,6 +71,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
   const videoRef = useRef(null);
   const containerRef = useRef(null);
   const hlsRef = useRef(null);
+  const hudTimerRef = useRef(null);
 
   const [sourceIdx, setSourceIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -75,15 +81,40 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
   const [hasError, setHasError] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
+  // Estado das faixas reais de Áudio e Legendas detectadas no stream
+  const [audioTracks, setAudioTracks] = useState([]);
+  const [activeAudioIdx, setActiveAudioIdx] = useState(0);
+  const [subtitleTracks, setSubtitleTracks] = useState([]);
+  const [activeSubtitleIdx, setActiveSubtitleIdx] = useState(-1);
+
+  // Estado do HUD inferior (auto-hide em reprodução)
+  const [showHud, setShowHud] = useState(true);
+  const [isTrackMenuOpen, setIsTrackMenuOpen] = useState(false);
+
   const sources = channel?.sources || [];
   const currentSource = sources[sourceIdx] || sources[0];
   const isEmbed = Boolean(
     currentSource?.url?.includes('multiembed.mov') ||
-    currentSource?.url?.includes('embedsports.me') ||
-    currentSource?.url?.includes('youtube.com/embed') ||
-    currentSource?.url?.includes('embed') ||
-    currentSource?.url?.includes('live=')
+      currentSource?.url?.includes('embedsports.me') ||
+      currentSource?.url?.includes('youtube.com/embed') ||
+      currentSource?.url?.includes('embed') ||
+      currentSource?.url?.includes('live=')
   );
+
+  const revealHud = useCallback(() => {
+    setShowHud(true);
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = setTimeout(() => {
+      setShowHud(false);
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    revealHud();
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    };
+  }, [revealHud, channel?.id]);
 
   // Reset state when channel changes
   useEffect(() => {
@@ -91,12 +122,16 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
     setHasError(false);
     setIsLoading(true);
     setIsPlaying(false);
+    setAudioTracks([]);
+    setActiveAudioIdx(0);
+    setSubtitleTracks([]);
+    setActiveSubtitleIdx(-1);
   }, [channel?.id]);
 
   // Video element event listeners to reliably track playback state
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || isEmbed) return;
+    if (!video || isEmbed) return undefined;
 
     const handlePlaying = () => {
       setIsLoading(false);
@@ -130,13 +165,14 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
       timer = setTimeout(() => {
         if (isLoading && !isPlaying) {
           console.warn('[LiveTvPlayer] Stream load timeout (15s) for:', currentSource?.url);
-          // If there is another route available, automatically attempt the next route
           if (sources.length > 1 && sourceIdx < sources.length - 1) {
-            setSourceIdx(prev => prev + 1);
+            setSourceIdx((prev) => prev + 1);
           } else {
             setIsLoading(false);
             setHasError(true);
-            setErrorMessage('O sinal deste canal está demorando para responder ou em intervalo. Clique em "Rota Alternativa" ou escolha outro canal.');
+            setErrorMessage(
+              'O sinal deste canal está demorando para responder ou em intervalo. Clique em "Rota Alternativa" ou escolha outro canal.'
+            );
           }
         }
       }, 15000);
@@ -144,18 +180,81 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
     return () => clearTimeout(timer);
   }, [isLoading, isPlaying, hasError, isEmbed, sourceIdx, sources.length, currentSource?.url]);
 
+  // Sincroniza preferências iniciais nas instâncias HLS
+  const bindHlsTracks = useCallback((hlsInstance) => {
+    const applyAudioPreference = (tracks) => {
+      const list = Array.isArray(tracks) ? tracks : [];
+      setAudioTracks(list);
+      if (list.length > 0) {
+        const wanted = getPreferredAudioLang('pt-BR');
+        const matchIdx = list.findIndex(
+          (t) => langMatchesPreference(t.lang, wanted) || langMatchesPreference(t.name, wanted)
+        );
+        const targetIdx = matchIdx >= 0 ? matchIdx : Math.max(0, hlsInstance.audioTrack);
+        if (hlsInstance.audioTrack !== targetIdx && targetIdx < list.length) {
+          hlsInstance.audioTrack = targetIdx;
+        }
+        setActiveAudioIdx(targetIdx);
+      } else {
+        setActiveAudioIdx(0);
+      }
+    };
+
+    const applySubtitlePreference = (subs) => {
+      const list = Array.isArray(subs) ? subs : [];
+      setSubtitleTracks(list);
+      const wantsSubs = getSubtitlesEnabled();
+      if (!wantsSubs || list.length === 0) {
+        hlsInstance.subtitleDisplay = false;
+        hlsInstance.subtitleTrack = -1;
+        setActiveSubtitleIdx(-1);
+        return;
+      }
+      const wantedSubLang = getPreferredSubtitleLang('pt-BR');
+      const subIdx = list.findIndex(
+        (t) => langMatchesPreference(t.lang, wantedSubLang) || langMatchesPreference(t.name, wantedSubLang)
+      );
+      const chosen = subIdx >= 0 ? subIdx : 0;
+      hlsInstance.subtitleDisplay = true;
+      hlsInstance.subtitleTrack = chosen;
+      setActiveSubtitleIdx(chosen);
+    };
+
+    hlsInstance.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_e, data) => {
+      applyAudioPreference(data?.audioTracks || hlsInstance.audioTracks || []);
+    });
+
+    hlsInstance.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_e, data) => {
+      if (typeof data?.id === 'number') setActiveAudioIdx(data.id);
+    });
+
+    hlsInstance.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
+      applySubtitlePreference(data?.subtitleTracks || hlsInstance.subtitleTracks || []);
+    });
+
+    hlsInstance.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_e, data) => {
+      if (typeof data?.id === 'number') setActiveSubtitleIdx(data.id);
+    });
+
+    return { applyAudioPreference, applySubtitlePreference };
+  }, []);
+
   // Handle stream loading (HLS or Native)
   useEffect(() => {
     if (!currentSource?.url || isEmbed) {
       setIsLoading(false);
-      return;
+      return undefined;
     }
 
     const video = videoRef.current;
-    if (!video) return;
+    if (!video) return undefined;
 
     setIsLoading(true);
     setHasError(false);
+    setAudioTracks([]);
+    setSubtitleTracks([]);
+    setActiveAudioIdx(0);
+    setActiveSubtitleIdx(-1);
 
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -184,15 +283,17 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
       };
 
       const hls = new Hls(hlsConfig);
-
       hlsRef.current = hls;
+      const { applyAudioPreference, applySubtitlePreference } = bindHlsTracks(hls);
+
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setIsLoading(false);
         setHasError(false);
-        // Start muted for 100% reliable autoplay compliance across all browsers
+        applyAudioPreference(hls.audioTracks || []);
+        applySubtitlePreference(hls.subtitleTracks || []);
         video.muted = true;
         setIsMuted(true);
         const playPromise = video.play();
@@ -209,25 +310,24 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         setIsLoading(false);
       });
 
-      hls.on(Hls.Events.ERROR, (event, data) => {
-        // Trata erro de fragmento expirado (404 em live stream de janela rolante curta)
-        if (data.details === 'fragLoadError' && (data.response?.code === 404 || data.response?.status === 404)) {
-          console.warn('[Hls] Fragmento expirado no servidor (404). Recarregando playlist ao vivo...');
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (
+          data.details === 'fragLoadError' &&
+          (data.response?.code === 404 || data.response?.status === 404)
+        ) {
           hls.startLoad();
           return;
         }
 
-        // Ignore non-fatal internal events (like bufferSeekOverHole or retry attempts)
-        if (!data.fatal) {
-          return;
-        }
+        if (!data.fatal) return;
 
-        console.warn('[Hls] Fatal Error:', data.type, data.details);
-
-        if (data.details === 'manifestIncompatibleCodecsError' || data.details === 'bufferIncompatibleCodecsError') {
+        if (
+          data.details === 'manifestIncompatibleCodecsError' ||
+          data.details === 'bufferIncompatibleCodecsError'
+        ) {
           hls.destroy();
           if (sources.length > 1 && sourceIdx < sources.length - 1) {
-            setSourceIdx(prev => prev + 1);
+            setSourceIdx((prev) => prev + 1);
           } else {
             setIsLoading(false);
             setHasError(true);
@@ -236,68 +336,98 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
           return;
         }
 
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls.destroy();
-
-              // Se o canal tem outra rota disponível, avança direto sem sobrecarregar com retentativas 403
-              if (sources.length > 1 && sourceIdx < sources.length - 1) {
-                console.warn('[LiveTvPlayer] Sinal indisponível. Alternando para rota alternativa...');
-                setSourceIdx(prev => prev + 1);
-                return;
-              }
-
-              // Se falhou conexão direta (sem proxy) e não tem mais rotas, tenta o proxy uma única vez
-              if (!streamUrl.includes('proxy-stream')) {
-                const proxiedRetryUrl = resolveStreamUrl(currentSource.url, true);
-                const retryHls = new Hls({ ...hlsConfig, manifestLoadingMaxRetry: 0 });
-                hlsRef.current = retryHls;
-                retryHls.loadSource(proxiedRetryUrl);
-                retryHls.attachMedia(video);
-                retryHls.on(Hls.Events.MANIFEST_PARSED, () => {
+        switch (data.type) {
+          case Hls.ErrorTypes.NETWORK_ERROR:
+            hls.destroy();
+            if (sources.length > 1 && sourceIdx < sources.length - 1) {
+              setSourceIdx((prev) => prev + 1);
+              return;
+            }
+            if (!streamUrl.includes('proxy-stream')) {
+              const proxiedRetryUrl = resolveStreamUrl(currentSource.url, true);
+              const retryHls = new Hls({ ...hlsConfig, manifestLoadingMaxRetry: 0 });
+              hlsRef.current = retryHls;
+              const retryHelpers = bindHlsTracks(retryHls);
+              retryHls.loadSource(proxiedRetryUrl);
+              retryHls.attachMedia(video);
+              retryHls.on(Hls.Events.MANIFEST_PARSED, () => {
+                setIsLoading(false);
+                setHasError(false);
+                retryHelpers.applyAudioPreference(retryHls.audioTracks || []);
+                retryHelpers.applySubtitlePreference(retryHls.subtitleTracks || []);
+                video.muted = true;
+                setIsMuted(true);
+                video.play().catch(() => {});
+              });
+              retryHls.on(Hls.Events.LEVEL_LOADED, () => {
+                setIsLoading(false);
+              });
+              retryHls.on(Hls.Events.ERROR, (_evt, retryErr) => {
+                if (retryErr.fatal) {
+                  retryHls.destroy();
                   setIsLoading(false);
-                  setHasError(false);
-                  video.muted = true;
-                  setIsMuted(true);
-                  video.play().catch(() => {});
-                });
-                retryHls.on(Hls.Events.LEVEL_LOADED, () => {
-                  setIsLoading(false);
-                });
-                retryHls.on(Hls.Events.ERROR, (_evt, retryErr) => {
-                  if (retryErr.fatal) {
-                    retryHls.destroy();
-                    setIsLoading(false);
-                    setHasError(true);
-                    setErrorMessage('Não foi possível conectar ao servidor de streaming deste canal.');
-                  }
-                });
-                return;
-              }
-
-              setIsLoading(false);
-              setHasError(true);
-              setErrorMessage('Sinal temporariamente indisponível no servidor deste canal.');
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              hls.destroy();
-              setIsLoading(false);
-              setHasError(true);
-              setErrorMessage('Falha ao reproduzir o sinal ao vivo.');
-              break;
-          }
+                  setHasError(true);
+                  setErrorMessage('Não foi possível conectar ao servidor de streaming deste canal.');
+                }
+              });
+              return;
+            }
+            setIsLoading(false);
+            setHasError(true);
+            setErrorMessage('Sinal temporariamente indisponível no servidor deste canal.');
+            break;
+          case Hls.ErrorTypes.MEDIA_ERROR:
+            hls.recoverMediaError();
+            break;
+          default:
+            hls.destroy();
+            setIsLoading(false);
+            setHasError(true);
+            setErrorMessage('Falha ao reproduzir o sinal ao vivo.');
+            break;
         }
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari iOS/macOS Native HLS
       video.src = streamUrl;
       const onLoaded = () => {
         setIsLoading(false);
         setHasError(false);
+        const nativeAudios = video.audioTracks ? Array.from(video.audioTracks) : [];
+        setAudioTracks(nativeAudios.map((t) => ({ name: t.label, lang: t.language })));
+        if (nativeAudios.length > 0) {
+          const wanted = getPreferredAudioLang('pt-BR');
+          const idx = nativeAudios.findIndex(
+            (t) => langMatchesPreference(t.language, wanted) || langMatchesPreference(t.label, wanted)
+          );
+          const chosen = idx >= 0 ? idx : 0;
+          nativeAudios.forEach((t, i) => {
+            t.enabled = i === chosen;
+          });
+          setActiveAudioIdx(chosen);
+        }
+
+        const nativeSubs = video.textTracks
+          ? Array.from(video.textTracks).filter((t) => t.kind === 'subtitles' || t.kind === 'captions')
+          : [];
+        setSubtitleTracks(nativeSubs.map((t) => ({ name: t.label, lang: t.language })));
+        const wantsSubs = getSubtitlesEnabled();
+        if (!wantsSubs || nativeSubs.length === 0) {
+          nativeSubs.forEach((t) => {
+            t.mode = 'disabled';
+          });
+          setActiveSubtitleIdx(-1);
+        } else {
+          const wantedSub = getPreferredSubtitleLang('pt-BR');
+          const sIdx = nativeSubs.findIndex(
+            (t) => langMatchesPreference(t.language, wantedSub) || langMatchesPreference(t.label, wantedSub)
+          );
+          const chosenSub = sIdx >= 0 ? sIdx : 0;
+          nativeSubs.forEach((t, i) => {
+            t.mode = i === chosenSub ? 'showing' : 'disabled';
+          });
+          setActiveSubtitleIdx(chosenSub);
+        }
+
         video.play().then(() => setIsPlaying(true)).catch(() => {});
       };
       const onError = () => {
@@ -320,7 +450,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         hlsRef.current = null;
       }
     };
-  }, [currentSource?.url, isEmbed, sourceIdx, sources.length]);
+  }, [currentSource?.url, isEmbed, sourceIdx, sources.length, bindHlsTracks]);
 
   // Fullscreen change listener
   useEffect(() => {
@@ -331,6 +461,82 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
   }, []);
 
+  const handleSelectAudio = (opt) => {
+    const idx = Number(opt.id);
+    if (Number.isNaN(idx)) return;
+    const hls = hlsRef.current;
+    const video = videoRef.current;
+    if (hls && Array.isArray(hls.audioTracks) && idx < hls.audioTracks.length) {
+      hls.audioTrack = idx;
+    } else if (video?.audioTracks) {
+      Array.from(video.audioTracks).forEach((t, i) => {
+        t.enabled = i === idx;
+      });
+    }
+    setActiveAudioIdx(idx);
+    if (opt.lang) {
+      setPreferredAudioLang(opt.lang);
+    }
+  };
+
+  const handleSelectSubtitle = (sub) => {
+    const idx = Number(sub.id);
+    const hls = hlsRef.current;
+    const video = videoRef.current;
+
+    if (idx === -1 || Number.isNaN(idx)) {
+      if (hls) {
+        hls.subtitleDisplay = false;
+        hls.subtitleTrack = -1;
+      } else if (video?.textTracks) {
+        Array.from(video.textTracks)
+          .filter((t) => t.kind === 'subtitles' || t.kind === 'captions')
+          .forEach((t) => {
+            t.mode = 'disabled';
+          });
+      }
+      setActiveSubtitleIdx(-1);
+      setSubtitlesEnabled(false);
+      return;
+    }
+
+    if (hls) {
+      hls.subtitleDisplay = true;
+      hls.subtitleTrack = idx;
+    } else if (video?.textTracks) {
+      const subs = Array.from(video.textTracks).filter(
+        (t) => t.kind === 'subtitles' || t.kind === 'captions'
+      );
+      subs.forEach((t, i) => {
+        t.mode = i === idx ? 'showing' : 'disabled';
+      });
+    }
+    setActiveSubtitleIdx(idx);
+    setSubtitlesEnabled(true, sub.lang || sub.label || 'pt-BR');
+  };
+
+  const audioOptions = useMemo(() => {
+    if (!Array.isArray(audioTracks) || audioTracks.length <= 1) {
+      return [{ id: 0, label: 'Padrão', lang: '' }];
+    }
+    return audioTracks.map((t, i) => ({
+      id: i,
+      label: formatTrackLabel(t, i, audioTracks.length),
+      lang: t.lang || t.name || '',
+    }));
+  }, [audioTracks]);
+
+  const subtitleOptions = useMemo(() => {
+    if (!Array.isArray(subtitleTracks) || subtitleTracks.length === 0) {
+      return [];
+    }
+    return subtitleTracks.map((t, i) => ({
+      id: i,
+      label: formatTrackLabel(t, i, subtitleTracks.length),
+      lang: t.lang || t.name || '',
+    }));
+  }, [subtitleTracks]);
+
   const togglePlay = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -340,6 +546,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
       video.pause();
       setIsPlaying(false);
     }
+    revealHud();
   };
 
   const toggleMute = () => {
@@ -347,6 +554,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
+    revealHud();
   };
 
   const toggleFullscreen = () => {
@@ -361,7 +569,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         } else if (el?.webkitRequestFullscreen) {
           el.webkitRequestFullscreen();
         }
-      } catch (err) {}
+      } catch {}
     } else {
       try {
         if (document.fullscreenElement) {
@@ -371,7 +579,7 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
             document.webkitExitFullscreen();
           }
         }
-      } catch (err) {}
+      } catch {}
     }
   };
 
@@ -382,6 +590,8 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
     setHasError(false);
     setIsLoading(true);
   };
+
+  const hudVisible = showHud || !isPlaying || isTrackMenuOpen;
 
   return (
     <div className="w-full flex flex-col gap-3">
@@ -414,7 +624,6 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         </div>
 
         <div className="flex items-center gap-2 ml-auto">
-          {/* Quick channel skip */}
           {onPrevChannel && (
             <button
               onClick={onPrevChannel}
@@ -435,7 +644,6 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
             </button>
           )}
 
-          {/* Servidores alternativos */}
           {sources.length > 1 && (
             <button
               type="button"
@@ -448,7 +656,6 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
             </button>
           )}
 
-          {/* Abrir link externo se for embed */}
           {isEmbed && currentSource?.url && (
             <a
               href={currentSource.url}
@@ -462,7 +669,6 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
             </a>
           )}
 
-          {/* Botão de Tela Cheia */}
           <button
             onClick={toggleFullscreen}
             title={isFullscreen ? 'Sair da Tela Cheia' : 'Abrir em Tela Cheia'}
@@ -477,14 +683,22 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
       {/* Main Video Viewport */}
       <div
         ref={containerRef}
+        onMouseMove={revealHud}
+        onTouchStart={revealHud}
+        onKeyDown={revealHud}
+        onFocusCapture={revealHud}
         className={`relative w-full bg-black overflow-hidden shadow-[0_0_40px_rgba(0,0,0,0.6)] flex items-center justify-center transition-all ${
-          isFullscreen ? 'fixed inset-0 z-[9999] h-screen w-screen rounded-none ring-0' : 'aspect-video rounded-2xl ring-1 ring-white/10'
+          isFullscreen
+            ? 'fixed inset-0 z-[9999] h-screen w-screen rounded-none ring-0'
+            : 'aspect-video rounded-2xl ring-1 ring-white/10'
         }`}
       >
         {isEmbed ? (
           <iframe
             key={currentSource.url}
             src={currentSource.url}
+            allowFullScreen
+            referrerPolicy="no-referrer"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             title={channel.name}
             className="w-full h-full border-0"
@@ -533,7 +747,9 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         {isLoading && !hasError && !isEmbed && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm z-20 pointer-events-none">
             <div className="w-12 h-12 border-4 border-red-500/20 border-t-red-600 rounded-full animate-spin mb-3"></div>
-            <p className="text-sm font-semibold text-white animate-pulse">Sintonizando {channel.name}...</p>
+            <p className="text-sm font-semibold text-white animate-pulse">
+              Sintonizando {channel.name}...
+            </p>
           </div>
         )}
 
@@ -541,9 +757,12 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
         {hasError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 z-20 p-6 text-center">
             <FaTv className="text-4xl text-red-500 mb-3" />
-            <h3 className="text-base font-bold text-white mb-1">Sinal Fora do Ar ou em Intervalo</h3>
+            <h3 className="text-base font-bold text-white mb-1">
+              Sinal Fora do Ar ou em Intervalo
+            </h3>
             <p className="text-xs text-gray-400 max-w-md mb-4 leading-relaxed">
-              {errorMessage || 'Este canal está fora do ar no momento ou em intervalo entre transmissões.'}
+              {errorMessage ||
+                'Este canal está fora do ar no momento ou em intervalo entre transmissões.'}
             </p>
             <div className="flex items-center gap-3">
               {sources.length > 1 && (
@@ -552,7 +771,9 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-lg transition-all"
                 >
                   <FaRedoAlt />
-                  <span>Testar Rota Alternativa ({sourceIdx + 1}/{sources.length})</span>
+                  <span>
+                    Testar Rota Alternativa ({sourceIdx + 1}/{sources.length})
+                  </span>
                 </button>
               )}
               {onNextChannel && (
@@ -578,34 +799,58 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
           </div>
         )}
 
-        {/* Custom Overlay Controls (Visible on hover if not iframe) */}
-        {!isEmbed && (
-          <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex items-center justify-between opacity-0 hover:opacity-100 transition-opacity duration-200 z-10">
-            <div className="flex items-center gap-3">
+        {/* Barra Inferior de Controles (Auto-hide com HUD + Seletor Discreto Áudio e Legendas) */}
+        {!isEmbed && !hasError && (
+          <div
+            className={`absolute inset-x-0 bottom-0 p-3.5 sm:p-4 bg-gradient-to-t from-black/90 via-black/45 to-transparent flex items-center justify-between transition-opacity duration-300 z-20 ${
+              hudVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
               <button
+                type="button"
                 onClick={togglePlay}
-                className="p-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-all backdrop-blur-md"
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                 title={isPlaying ? 'Pausar' : 'Reproduzir'}
               >
-                {isPlaying ? <FaPause className="text-sm" /> : <FaPlay className="text-sm ml-0.5" />}
+                {isPlaying ? <FaPause className="text-xs" /> : <FaPlay className="text-xs ml-0.5" />}
               </button>
 
               <button
+                type="button"
                 onClick={toggleMute}
-                className="p-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-all backdrop-blur-md"
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                 title={isMuted ? 'Ativar Som' : 'Silenciar'}
               >
-                {isMuted ? <FaVolumeMute className="text-sm" /> : <FaVolumeUp className="text-sm" />}
+                {isMuted ? <FaVolumeMute className="text-xs" /> : <FaVolumeUp className="text-xs" />}
               </button>
             </div>
 
             <div className="flex items-center gap-2">
+              <AudioSubtitleSelector
+                audioOptions={audioOptions}
+                activeAudioId={audioTracks.length > 1 ? activeAudioIdx : 0}
+                onSelectAudio={handleSelectAudio}
+                subtitleOptions={subtitleOptions}
+                activeSubtitleId={activeSubtitleIdx}
+                onSelectSubtitle={handleSelectSubtitle}
+                onOpenChange={(open) => {
+                  setIsTrackMenuOpen(open);
+                  if (open && hudTimerRef.current) {
+                    clearTimeout(hudTimerRef.current);
+                  } else if (!open) {
+                    revealHud();
+                  }
+                }}
+              />
+
               <button
+                type="button"
                 onClick={toggleFullscreen}
-                className="p-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-all backdrop-blur-md"
-                title="Tela Cheia"
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
               >
-                {isFullscreen ? <FaCompress className="text-sm" /> : <FaExpand className="text-sm" />}
+                {isFullscreen ? <FaCompress className="text-xs" /> : <FaExpand className="text-xs" />}
               </button>
             </div>
           </div>
@@ -616,7 +861,9 @@ const LiveTvPlayer = ({ channel, onNextChannel, onPrevChannel, onDeleteChannel }
       <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-gray-300 text-xs">
         <FaInfoCircle className="text-red-500 shrink-0 text-sm" />
         <span>
-          <strong>Dica Esportiva:</strong> Canais como <strong>Premiere</strong> e <strong>SporTV</strong> transmitem via Web Player e iniciam a cobertura minutos antes das partidas. Caso o player necessite, clique no botão de reprodução dentro do vídeo.
+          <strong>Dica Esportiva:</strong> Canais como <strong>Premiere</strong> e{' '}
+          <strong>SporTV</strong> transmitem via Web Player e iniciam a cobertura minutos antes das
+          partidas. Caso o player necessite, clique no botão de reprodução dentro do vídeo.
         </span>
       </div>
     </div>
@@ -627,6 +874,7 @@ LiveTvPlayer.propTypes = {
   channel: PropTypes.object.isRequired,
   onNextChannel: PropTypes.func,
   onPrevChannel: PropTypes.func,
+  onDeleteChannel: PropTypes.func,
 };
 
 export default memo(LiveTvPlayer);

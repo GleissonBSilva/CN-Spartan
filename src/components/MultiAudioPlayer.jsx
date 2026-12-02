@@ -1,68 +1,63 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import PropTypes from 'prop-types';
 import Hls from 'hls.js';
+import { FaPlay, FaPause, FaVolumeUp, FaVolumeMute, FaExpand, FaCompress } from 'react-icons/fa';
+import AudioSubtitleSelector from './AudioSubtitleSelector';
+import {
+  getPreferredAudioLang,
+  setPreferredAudioLang,
+  getSubtitlesEnabled,
+  setSubtitlesEnabled,
+  getPreferredSubtitleLang,
+  langMatchesPreference,
+  formatTrackLabel,
+} from '../lib/mediaPreferences';
 
 /**
- * Player HLS com seleção de faixa de áudio (dublagem) e legendas.
- * - Chrome/Edge/Firefox/Android WebView: hls.js (MSE)
- * - Safari/iOS: HLS nativo + video.audioTracks
- * A preferência de idioma fica salva em localStorage (storageKey).
+ * Player HLS nativo Spartan com HUD inferior discreto e seletor em 2 colunas de Áudio e Legendas.
  */
-
-const DEFAULT_LANG = 'pt-BR';
-
-const readPreferredLang = (storageKey) => {
-  try {
-    return localStorage.getItem(storageKey) || DEFAULT_LANG;
-  } catch {
-    return DEFAULT_LANG;
-  }
-};
-
-const savePreferredLang = (storageKey, lang) => {
-  try {
-    if (lang) localStorage.setItem(storageKey, lang);
-  } catch {
-    // localStorage indisponível (modo privado / WebView restrita): ignora
-  }
-};
-
-// Casa "pt-BR" com "pt-BR", "pt-br", "pt", "por"
-const langMatches = (trackLang, wanted) => {
-  if (!trackLang || !wanted) return false;
-  const a = String(trackLang).toLowerCase();
-  const b = String(wanted).toLowerCase();
-  if (a === b) return true;
-  const base = (s) => (s === 'por' ? 'pt' : s === 'eng' ? 'en' : s.split('-')[0]);
-  return base(a) === base(b);
-};
-
-const labelFor = (track, idx) => {
-  // ffmpeg não aceita espaços no var_stream_map, então os nomes vêm com "_"
-  const raw = track?.name || track?.lang || track?.label || track?.language;
-  return raw ? String(raw).replace(/_/g, ' ') : `Faixa ${idx + 1}`;
-};
-
-function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', autoPlay = false }) {
+function MultiAudioPlayer({ src, poster, title, autoPlay = false }) {
+  const containerRef = useRef(null);
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const hudTimerRef = useRef(null);
   const recoverRef = useRef({ network: 0, media: 0 });
 
   const [audioTracks, setAudioTracks] = useState([]);
-  const [currentAudio, setCurrentAudio] = useState(-1);
+  const [currentAudio, setCurrentAudio] = useState(0);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [currentSub, setCurrentSub] = useState(-1);
-  const [menuOpen, setMenuOpen] = useState(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [showHud, setShowHud] = useState(true);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const pickInitialAudio = useCallback(
-    (tracks, getLang) => {
-      const wanted = readPreferredLang(storageKey);
-      const idx = tracks.findIndex((t) => langMatches(getLang(t), wanted));
-      return idx >= 0 ? idx : 0;
-    },
-    [storageKey]
-  );
+  const revealHud = useCallback(() => {
+    setShowHud(true);
+    if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = setTimeout(() => {
+      setShowHud(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    revealHud();
+    return () => {
+      if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
+    };
+  }, [revealHud]);
+
+  const pickInitialAudio = useCallback((tracks, getLang) => {
+    const wanted = getPreferredAudioLang('pt-BR');
+    const idx = tracks.findIndex((t) => langMatchesPreference(getLang(t), wanted));
+    return idx >= 0 ? idx : 0;
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -72,7 +67,7 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
     setIsLoading(true);
     setAudioTracks([]);
     setSubtitleTracks([]);
-    setCurrentAudio(-1);
+    setCurrentAudio(0);
     setCurrentSub(-1);
     recoverRef.current = { network: 0, media: 0 };
 
@@ -87,17 +82,36 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
       });
       hlsRef.current = hls;
 
+      const applySubPref = (subs) => {
+        const list = Array.isArray(subs) ? subs : [];
+        setSubtitleTracks(list);
+        const wantsSubs = getSubtitlesEnabled();
+        if (!wantsSubs || list.length === 0) {
+          hls.subtitleDisplay = false;
+          hls.subtitleTrack = -1;
+          setCurrentSub(-1);
+          return;
+        }
+        const wantedLang = getPreferredSubtitleLang('pt-BR');
+        const idx = list.findIndex(
+          (t) => langMatchesPreference(t.lang, wantedLang) || langMatchesPreference(t.name, wantedLang)
+        );
+        const chosen = idx >= 0 ? idx : 0;
+        hls.subtitleDisplay = true;
+        hls.subtitleTrack = chosen;
+        setCurrentSub(chosen);
+      };
+
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setIsLoading(false);
         const tracks = hls.audioTracks || [];
         setAudioTracks(tracks);
         if (tracks.length > 0) {
-          const idx = pickInitialAudio(tracks, (t) => t.lang);
+          const idx = pickInitialAudio(tracks, (t) => t.lang || t.name);
           hls.audioTrack = idx;
           setCurrentAudio(idx);
         }
-        hls.subtitleDisplay = true;
-        hls.subtitleTrack = -1;
+        applySubPref(hls.subtitleTracks || []);
         if (autoPlay) video.play().catch(() => {});
       });
 
@@ -110,7 +124,7 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
-        setSubtitleTracks(data?.subtitleTracks || []);
+        applySubPref(data?.subtitleTracks || []);
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_e, data) => {
@@ -142,7 +156,6 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
           }
         }
 
-        console.warn('[MultiAudioPlayer] Erro fatal:', data.type, data.details);
         setIsLoading(false);
         setError('Não foi possível reproduzir este vídeo.');
         hls.destroy();
@@ -152,14 +165,13 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
       hls.loadSource(src);
       hls.attachMedia(video);
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      // Safari / iOS: HLS nativo
       video.src = src;
 
       const syncNativeTracks = () => {
         const list = video.audioTracks ? Array.from(video.audioTracks) : [];
         setAudioTracks(list.map((t) => ({ name: t.label, lang: t.language })));
         if (list.length > 0) {
-          const idx = pickInitialAudio(list, (t) => t.language);
+          const idx = pickInitialAudio(list, (t) => t.language || t.label);
           list.forEach((t, i) => {
             t.enabled = i === idx;
           });
@@ -169,6 +181,21 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
           ? Array.from(video.textTracks).filter((t) => t.kind === 'subtitles' || t.kind === 'captions')
           : [];
         setSubtitleTracks(subs.map((t) => ({ name: t.label, lang: t.language })));
+        const wantsSubs = getSubtitlesEnabled();
+        if (!wantsSubs || subs.length === 0) {
+          subs.forEach((t) => {
+            t.mode = 'disabled';
+          });
+          setCurrentSub(-1);
+        } else {
+          const wantedSub = getPreferredSubtitleLang('pt-BR');
+          const sIdx = subs.findIndex((t) => langMatchesPreference(t.language || t.label, wantedSub));
+          const chosen = sIdx >= 0 ? sIdx : 0;
+          subs.forEach((t, i) => {
+            t.mode = i === chosen ? 'showing' : 'disabled';
+          });
+          setCurrentSub(chosen);
+        }
       };
 
       const onLoaded = () => {
@@ -203,9 +230,35 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
     };
   }, [src, autoPlay, pickInitialAudio]);
 
-  const selectAudio = (idx) => {
-    const track = audioTracks[idx];
-    if (!track) return;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onTime = () => {
+      setProgress(video.currentTime || 0);
+      setDuration(video.duration || 0);
+    };
+    const onFs = () => setIsFullscreen(!!document.fullscreenElement);
+
+    video.addEventListener('play', onPlay);
+    video.addEventListener('pause', onPause);
+    video.addEventListener('timeupdate', onTime);
+    video.addEventListener('loadedmetadata', onTime);
+    document.addEventListener('fullscreenchange', onFs);
+
+    return () => {
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('pause', onPause);
+      video.removeEventListener('timeupdate', onTime);
+      video.removeEventListener('loadedmetadata', onTime);
+      document.removeEventListener('fullscreenchange', onFs);
+    };
+  }, []);
+
+  const handleSelectAudio = (opt) => {
+    const idx = Number(opt.id);
+    if (Number.isNaN(idx)) return;
     const hls = hlsRef.current;
     const video = videoRef.current;
     if (hls) {
@@ -216,33 +269,114 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
       });
     }
     setCurrentAudio(idx);
-    savePreferredLang(storageKey, track.lang);
-    setMenuOpen(false);
+    if (opt.lang) setPreferredAudioLang(opt.lang);
   };
 
-  const selectSubtitle = (idx) => {
+  const handleSelectSubtitle = (sub) => {
+    const idx = Number(sub.id);
     const hls = hlsRef.current;
     const video = videoRef.current;
+
+    if (idx === -1 || Number.isNaN(idx)) {
+      if (hls) {
+        hls.subtitleDisplay = false;
+        hls.subtitleTrack = -1;
+      } else if (video?.textTracks) {
+        Array.from(video.textTracks)
+          .filter((t) => t.kind === 'subtitles' || t.kind === 'captions')
+          .forEach((t) => {
+            t.mode = 'disabled';
+          });
+      }
+      setCurrentSub(-1);
+      setSubtitlesEnabled(false);
+      return;
+    }
+
     if (hls) {
+      hls.subtitleDisplay = true;
       hls.subtitleTrack = idx;
     } else if (video?.textTracks) {
-      const subs = Array.from(video.textTracks).filter((t) => t.kind === 'subtitles' || t.kind === 'captions');
+      const subs = Array.from(video.textTracks).filter(
+        (t) => t.kind === 'subtitles' || t.kind === 'captions'
+      );
       subs.forEach((t, i) => {
         t.mode = i === idx ? 'showing' : 'disabled';
       });
     }
     setCurrentSub(idx);
-    setMenuOpen(false);
+    setSubtitlesEnabled(true, sub.lang || sub.label || 'pt-BR');
   };
 
-  const hasOptions = audioTracks.length > 1 || subtitleTracks.length > 0;
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+    revealHud();
+  };
+
+  const toggleMute = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = !video.muted;
+    setIsMuted(video.muted);
+    revealHud();
+  };
+
+  const toggleFullscreen = () => {
+    const el = containerRef.current;
+    if (!document.fullscreenElement) {
+      el?.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
+  const audioOptions = useMemo(() => {
+    if (!Array.isArray(audioTracks) || audioTracks.length <= 1) {
+      return [{ id: 0, label: 'Padrão', lang: '' }];
+    }
+    return audioTracks.map((t, i) => ({
+      id: i,
+      label: formatTrackLabel(t, i, audioTracks.length),
+      lang: t.lang || t.name || '',
+    }));
+  }, [audioTracks]);
+
+  const subtitleOptions = useMemo(() => {
+    if (!Array.isArray(subtitleTracks) || subtitleTracks.length === 0) return [];
+    return subtitleTracks.map((t, i) => ({
+      id: i,
+      label: formatTrackLabel(t, i, subtitleTracks.length),
+      lang: t.lang || t.name || '',
+    }));
+  }, [subtitleTracks]);
+
+  const formatTime = (secs) => {
+    if (!Number.isFinite(secs) || secs < 0) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const hudVisible = showHud || !isPlaying || isMenuOpen;
 
   return (
-    <div className="relative w-full aspect-video bg-black rounded-lg overflow-hidden">
+    <div
+      ref={containerRef}
+      onMouseMove={revealHud}
+      onTouchStart={revealHud}
+      onKeyDown={revealHud}
+      className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden ring-1 ring-white/10 shadow-2xl"
+    >
       <video
         ref={videoRef}
-        className="w-full h-full"
-        controls
+        className="w-full h-full object-contain cursor-pointer"
+        onClick={togglePlay}
         playsInline
         poster={poster}
         title={title}
@@ -261,72 +395,92 @@ function MultiAudioPlayer({ src, poster, title, storageKey = 'cs_audio_lang', au
         </div>
       )}
 
-      {!error && hasOptions && (
-        <div className="absolute top-3 right-3 z-10">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            className="px-3 py-1.5 rounded bg-black/70 hover:bg-black/90 text-white text-xs font-bold border border-white/20"
-            aria-haspopup="true"
-            aria-expanded={menuOpen}
-          >
-            🎧 Áudio e legendas
-          </button>
+      {!error && (
+        <div
+          className={`absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex flex-col gap-2 transition-opacity duration-300 z-20 ${
+            hudVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          {duration > 0 && (
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={0.5}
+              value={progress}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                if (videoRef.current) videoRef.current.currentTime = next;
+                setProgress(next);
+              }}
+              className="w-full h-1 accent-red-600 cursor-pointer"
+              aria-label="Progresso do vídeo"
+            />
+          )}
 
-          {menuOpen && (
-            <div className="mt-2 w-56 rounded-md bg-zinc-900/95 border border-white/10 shadow-xl text-sm text-white p-2">
-              {audioTracks.length > 0 && (
-                <>
-                  <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-gray-400">Áudio</p>
-                  {audioTracks.map((t, i) => (
-                    <button
-                      key={`a-${i}`}
-                      type="button"
-                      onClick={() => selectAudio(i)}
-                      className={`w-full text-left px-2 py-1.5 rounded hover:bg-white/10 ${
-                        i === currentAudio ? 'text-red-500 font-bold' : ''
-                      }`}
-                    >
-                      {i === currentAudio ? '✓ ' : ''}
-                      {labelFor(t, i)}
-                    </button>
-                  ))}
-                </>
-              )}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md"
+                title={isPlaying ? 'Pausar' : 'Reproduzir'}
+              >
+                {isPlaying ? <FaPause className="text-xs" /> : <FaPlay className="text-xs ml-0.5" />}
+              </button>
 
-              {subtitleTracks.length > 0 && (
-                <>
-                  <p className="px-2 py-1 mt-1 text-[11px] uppercase tracking-wide text-gray-400">Legendas</p>
-                  <button
-                    type="button"
-                    onClick={() => selectSubtitle(-1)}
-                    className={`w-full text-left px-2 py-1.5 rounded hover:bg-white/10 ${
-                      currentSub === -1 ? 'text-red-500 font-bold' : ''
-                    }`}
-                  >
-                    {currentSub === -1 ? '✓ ' : ''}Desativadas
-                  </button>
-                  {subtitleTracks.map((t, i) => (
-                    <button
-                      key={`s-${i}`}
-                      type="button"
-                      onClick={() => selectSubtitle(i)}
-                      className={`w-full text-left px-2 py-1.5 rounded hover:bg-white/10 ${
-                        i === currentSub ? 'text-red-500 font-bold' : ''
-                      }`}
-                    >
-                      {i === currentSub ? '✓ ' : ''}
-                      {labelFor(t, i)}
-                    </button>
-                  ))}
-                </>
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md"
+                title={isMuted ? 'Ativar Som' : 'Silenciar'}
+              >
+                {isMuted ? <FaVolumeMute className="text-xs" /> : <FaVolumeUp className="text-xs" />}
+              </button>
+
+              {duration > 0 && (
+                <span className="text-[11px] font-mono text-gray-300 select-none">
+                  {formatTime(progress)} / {formatTime(duration)}
+                </span>
               )}
             </div>
-          )}
+
+            <div className="flex items-center gap-2">
+              <AudioSubtitleSelector
+                audioOptions={audioOptions}
+                activeAudioId={audioTracks.length > 1 ? currentAudio : 0}
+                onSelectAudio={handleSelectAudio}
+                subtitleOptions={subtitleOptions}
+                activeSubtitleId={currentSub}
+                onSelectSubtitle={handleSelectSubtitle}
+                onOpenChange={(open) => {
+                  setIsMenuOpen(open);
+                  if (open && hudTimerRef.current) clearTimeout(hudTimerRef.current);
+                  else if (!open) revealHud();
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="p-2.5 rounded-xl bg-black/65 hover:bg-white/20 text-white border border-white/10 transition-all backdrop-blur-md"
+                title={isFullscreen ? 'Sair da Tela Cheia' : 'Tela Cheia'}
+              >
+                {isFullscreen ? <FaCompress className="text-xs" /> : <FaExpand className="text-xs" />}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+MultiAudioPlayer.propTypes = {
+  src: PropTypes.string.isRequired,
+  poster: PropTypes.string,
+  title: PropTypes.string,
+  autoPlay: PropTypes.bool,
+};
 
 export default MultiAudioPlayer;
