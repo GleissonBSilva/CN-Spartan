@@ -1,8 +1,6 @@
 import { useEffect } from 'react';
 import { HashRouter as Router, Route, Routes, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
-import { Analytics } from '@vercel/analytics/react';
-import { SpeedInsights } from '@vercel/speed-insights/react';
 import ParentComponent from './pages/Home/ParentComponent';
 import HomePage from './pages/Home/HomePage';
 import Movie from './pages/Home/Movie/Movie';
@@ -129,8 +127,6 @@ function App() {
         {/* Fallback route to prevent blank screen in WebViews / file:// / unknown paths */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <Analytics />
-      <SpeedInsights />
     </Router>
   );
 }
