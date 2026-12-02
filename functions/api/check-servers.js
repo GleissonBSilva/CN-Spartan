@@ -24,7 +24,7 @@ export async function onRequest(context) {
     type === 'tv'
       ? [
           { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/serie/${id}/${s}/${e}` },
-          { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/serie/${id}/${s}/${e}` },
+          { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.lat/serie/${id}/${s}/${e}` },
           { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/tv/${id}/${s}/${e}` },
           { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
           { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/tv/${id}/${s}/${e}` },
@@ -33,7 +33,7 @@ export async function onRequest(context) {
         ]
       : [
           { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/filme/${id}` },
-          { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/filme/${id}` },
+          { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.lat/filme/${id}` },
           { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/movie/${id}` },
           { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/movie/${id}` },
           { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/movie/${id}` },

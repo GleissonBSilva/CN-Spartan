@@ -13,7 +13,6 @@ import {
 import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import SubscriptionLockGate from '../../../components/SubscriptionLockGate';
 import { useScreenLimiter } from '../../../hooks/useScreenLimiter';
-import { fetchApi } from '../../../lib/apiConfig';
 import AudioSubtitleSelector from '../../../components/AudioSubtitleSelector';
 import {
   getPreferredAudioLang,
@@ -34,7 +33,7 @@ const SERVERS = [
     id: 'superflix_lat',
     isDubbed: true,
     name: 'SuperFlix (Dublado BR 2)',
-    url: (id, s, e) => `https://superflixapi.boats/serie/${id}/${s}/${e}`,
+    url: (id, s, e) => `https://superflixapi.lat/serie/${id}/${s}/${e}`,
   },
   {
     id: 'vidlink',
@@ -143,44 +142,6 @@ const VideoPlayer = ({
   const { isScreenBlocked, activeDevices, maxScreens, disconnectOtherDevices } = useScreenLimiter(
     canPlay && hasStarted
   );
-
-  // Health-check preservando o idioma preferido
-  useEffect(() => {
-    let isCancelled = false;
-    const checkHealth = async () => {
-      try {
-        const res = await fetchApi(
-          `/api/check-servers?id=${tvId}&type=tv&s=${season}&e=${episode}`
-        ).catch(() => null);
-        if (!res || !res.ok) return;
-        const data = await res.json().catch(() => null);
-        if (!data || isCancelled) return;
-        if (data.statusMap) {
-          setServerHealthMap(data.statusMap);
-          setSourceIdx((prevIdx) => {
-            const current = SERVERS[prevIdx];
-            if (current && data.statusMap[current.id] === false) {
-              const sameLangIdx = SERVERS.findIndex(
-                (s, i) =>
-                  i !== prevIdx &&
-                  s.isDubbed === current.isDubbed &&
-                  data.statusMap[s.id] !== false
-              );
-              if (sameLangIdx !== -1) {
-                showToast(`Conectado automaticamente à rota ${SERVERS[sameLangIdx].name}`);
-                return sameLangIdx;
-              }
-            }
-            return prevIdx;
-          });
-        }
-      } catch {}
-    };
-    checkHealth();
-    return () => {
-      isCancelled = true;
-    };
-  }, [tvId, season, episode, showToast]);
 
   const triggerNextEpisodeCountdown = useCallback(() => {
     if (!hasNextEpisode || typeof onNextEpisode !== 'function') return;
