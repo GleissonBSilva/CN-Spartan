@@ -531,7 +531,6 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
             key={`${movieId}-${isPlayingTrailer ? 'trailer' : activeServer.id}`}
             src={iframeSrc}
             allowFullScreen
-            referrerPolicy="no-referrer"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             title={title || 'Player de Filme'}
             className="w-full h-full border-0"

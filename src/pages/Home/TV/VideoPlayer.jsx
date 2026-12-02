@@ -566,7 +566,6 @@ const VideoPlayer = ({
             key={`${tvId}-${season}-${episode}-${activeServer.id}`}
             src={iframeSrc}
             allowFullScreen
-            referrerPolicy="no-referrer"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             title={title || 'Player de Série'}
             className="w-full h-full border-0"
