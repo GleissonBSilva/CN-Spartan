@@ -38,7 +38,7 @@ const SERVERS = [
     id: 'superflix_lat',
     isDubbed: true,
     name: 'SuperFlix (Dublado BR 2)',
-    url: (id, s, e) => `https://superflixapi.lat/serie/${id}/${s}/${e}`,
+    url: (id, s, e) => `https://superflixapi.boats/serie/${id}/${s}/${e}`,
   },
   {
     id: 'vidlink',
@@ -219,16 +219,19 @@ const VideoPlayer = ({
 
   const audioOptions = useMemo(
     () => [
-      { id: 'pt-BR', label: 'Português (Dublado)', lang: 'pt-BR' },
+      { id: 'pt-BR-1', label: 'Português (Dublado 1)', lang: 'pt-BR' },
+      { id: 'pt-BR-2', label: 'Português (Dublado 2)', lang: 'pt-BR' },
       { id: 'original', label: 'Original', lang: 'en' },
     ],
     []
   );
 
   const handleSelectAudio = (opt) => {
-    if (opt.id === 'pt-BR') {
+    if (opt.id === 'pt-BR-1' || opt.id === 'pt-BR-2') {
       setPreferredAudioLang('pt-BR');
-      const dubIdx = SERVERS.findIndex((s) => s.isDubbed && serverHealthMap[s.id] !== false);
+      const dubIdx = SERVERS.findIndex(
+        (s) => s.id === (opt.id === 'pt-BR-2' ? 'superflix_lat' : 'superflix')
+      );
       const next = dubIdx >= 0 ? dubIdx : 0;
       setSourceIdx(next);
       setHasStarted(true);
@@ -619,7 +622,13 @@ const VideoPlayer = ({
 
             <AudioSubtitleSelector
               audioOptions={audioOptions}
-              activeAudioId={activeServer.isDubbed ? 'pt-BR' : 'original'}
+              activeAudioId={
+                  activeServer.id === 'superflix_lat'
+                    ? 'pt-BR-2'
+                    : activeServer.isDubbed
+                      ? 'pt-BR-1'
+                      : 'original'
+                }
               onSelectAudio={handleSelectAudio}
               subtitleOptions={[]}
               activeSubtitleId={-1}
