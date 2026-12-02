@@ -249,6 +249,7 @@ const VideoPlayer = ({
   const handleNextServer = (e) => {
     if (e) e.stopPropagation();
     const next = (sourceIdx + 1) % SERVERS.length;
+    setPreferredAudioLang(SERVERS[next].isDubbed ? 'pt-BR' : 'original');
     setSourceIdx(next);
     setHasStarted(true);
     showToast(`Rota ativa: ${SERVERS[next].name}`);

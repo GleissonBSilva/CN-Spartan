@@ -221,6 +221,7 @@ const VideoPlayer = ({ movieId, title, backdrop, poster, releaseDate, status, vi
     if (e) e.stopPropagation();
     setIsPlayingTrailer(false);
     const next = (sourceIdx + 1) % SERVERS.length;
+    setPreferredAudioLang(SERVERS[next].isDubbed ? 'pt-BR' : 'original');
     setSourceIdx(next);
     setHasStarted(true);
     showToast(`Rota ativa: ${SERVERS[next].name}`);
