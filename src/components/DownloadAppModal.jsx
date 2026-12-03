@@ -7,29 +7,31 @@ import {
   FaTimes,
   FaCheck,
   FaCopy,
-  FaExternalLinkAlt,
   FaShieldAlt,
   FaBolt,
-  FaMobileAlt,
-  FaFilm
+  FaWindows
 } from 'react-icons/fa';
 import { BiTv } from 'react-icons/bi';
 import { OFFICIAL_APK_DOWNLOAD_URL } from '../lib/apiConfig';
 
+const OFFICIAL_DESKTOP_DOWNLOAD_URL =
+  'https://github.com/GleissonBSilva/CN-Spartan/releases/download/v2.1.0/CineSpartanTV-Desktop.exe';
+
 export default function DownloadAppModal({ isOpen, onClose }) {
-  const [activeTab, setActiveTab] = useState('android');
+  const [activeTab, setActiveTab] = useState('windows');
   const [copied, setCopied] = useState(false);
 
   if (!isOpen) return null;
 
   const downloadUrl = OFFICIAL_APK_DOWNLOAD_URL;
+  const desktopDownloadUrl = OFFICIAL_DESKTOP_DOWNLOAD_URL;
   const webAccessUrl =
     typeof window !== 'undefined' && window.location?.origin && !window.location.origin.includes('localhost')
       ? window.location.origin
       : 'https://cn-spartan.pages.dev';
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(downloadUrl);
+  const handleCopyLink = (urlToCopy = downloadUrl) => {
+    navigator.clipboard.writeText(urlToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
   };
@@ -76,42 +78,55 @@ export default function DownloadAppModal({ isOpen, onClose }) {
             Baixar Aplicativo <span className="text-red-500">CineSpartan</span>
           </h2>
           <p className="text-xs sm:text-sm text-gray-400 max-w-md mt-1">
-            Assista filmes, séries e canais ao vivo em alta definição no seu celular, TV Box e Smart TV.
+            Assista filmes, séries e canais ao vivo sem propagandas no seu Windows PC, celular, TV Box e Smart TV.
           </p>
         </div>
 
         {/* Seletor de Plataforma (Tabs) */}
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-black/50 border border-white/10 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-black/50 border border-white/10 mb-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab('windows')}
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'windows'
+                ? 'bg-red-600 text-white shadow-lg shadow-red-600/40 ring-1 ring-white/30'
+                : 'text-gray-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <FaWindows className="text-base sm:text-lg" />
+            <span>Windows PC</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('android')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'android'
                 ? 'bg-red-600 text-white shadow-lg shadow-red-600/40 ring-1 ring-white/30'
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
             <FaAndroid className="text-base sm:text-lg" />
-            <span>Celular Android</span>
+            <span>Android</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('tvbox')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'tvbox'
                 ? 'bg-red-600 text-white shadow-lg shadow-red-600/40 ring-1 ring-white/30'
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
             }`}
           >
             <FaTv className="text-base sm:text-lg" />
-            <span>TV Box / Fire TV</span>
+            <span>TV Box</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('smarttv')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'smarttv'
                 ? 'bg-red-600 text-white shadow-lg shadow-red-600/40 ring-1 ring-white/30'
                 : 'text-gray-400 hover:text-white hover:bg-white/5'
@@ -121,6 +136,55 @@ export default function DownloadAppModal({ isOpen, onClose }) {
             <span>Smart TV</span>
           </button>
         </div>
+
+        {/* Conteúdo da Tab: Windows PC (.exe) */}
+        {activeTab === 'windows' && (
+          <div className="space-y-4 animate-fadeIn">
+            <div className="p-4 rounded-2xl bg-white/[0.04] border border-red-500/30 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg shadow-red-950/20">
+              <div className="flex items-center gap-3 text-left">
+                <div className="w-12 h-12 rounded-xl bg-sky-500/20 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
+                  <FaWindows className="text-2xl" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-white text-sm sm:text-base">CineSpartan TV Desktop (.exe)</h4>
+                  <p className="text-xs text-gray-400">Windows 10/11 (64-bit) • Sem Propagandas • Tela Cheia F11</p>
+                </div>
+              </div>
+
+              <a
+                href={desktopDownloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                download="CineSpartanTV-Desktop.exe"
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-black text-sm shadow-xl shadow-red-950/60 transition-all hover:scale-105 active:scale-95 shrink-0"
+              >
+                <FaDownload className="text-xs" />
+                <span>Baixar para Windows</span>
+              </a>
+            </div>
+
+            {/* Como Executar no Windows */}
+            <div className="p-4 rounded-2xl bg-black/40 border border-white/10 text-left">
+              <h5 className="font-bold text-xs uppercase tracking-wider text-gray-300 mb-2.5 flex items-center gap-1.5">
+                <FaBolt className="text-amber-400" /> App Portátil (Sem Precisar Instalar):
+              </h5>
+              <ol className="space-y-2 text-xs text-gray-300">
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-red-600/30 text-red-400 font-black flex items-center justify-center shrink-0 text-[11px] border border-red-500/40">1</span>
+                  <span>Clique em <b>Baixar para Windows</b> para baixar o executável portátil <code className="text-amber-300">CineSpartanTV-Desktop.exe</code>.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-red-600/30 text-red-400 font-black flex items-center justify-center shrink-0 text-[11px] border border-red-500/40">2</span>
+                  <span>Dê dois cliques para abrir. Se o Windows Defender SmartScreen avisar, clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>.</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-red-600/30 text-red-400 font-black flex items-center justify-center shrink-0 text-[11px] border border-red-500/40">3</span>
+                  <span>Pressione <b>F11</b> a qualquer momento para alternar o modo Cinema / Smart TV em tela cheia, com bloqueio nativo de popups.</span>
+                </li>
+              </ol>
+            </div>
+          </div>
+        )}
 
         {/* Conteúdo da Tab: Android (Celular / Tablet) */}
         {activeTab === 'android' && (
@@ -219,7 +283,7 @@ export default function DownloadAppModal({ isOpen, onClose }) {
                 </div>
                 <button
                   type="button"
-                  onClick={handleCopyLink}
+                  onClick={() => handleCopyLink(downloadUrl)}
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-all border border-white/10 cursor-pointer shrink-0"
                 >
                   {copied ? <FaCheck className="text-emerald-400" /> : <FaCopy />}
