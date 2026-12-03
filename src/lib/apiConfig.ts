@@ -12,7 +12,6 @@ export const PROD_API_ORIGINS: string[] = Array.from(
     [
       ENV_API_ORIGIN,
       'https://cn-spartan.pages.dev',
-      'https://cn-spartan.vercel.app',
     ].filter(Boolean)
   )
 );

@@ -43,16 +43,22 @@ export function initAntiAdShield() {
       { capture: true, passive: true }
     );
 
-    window.addEventListener('blur', () => {
+      window.addEventListener('blur', () => {
       const now = Date.now();
       const activeEl = document.activeElement;
-      const focusedIframe = activeEl instanceof Element && activeEl.tagName === 'IFRAME';
+      const focusedIframe = activeEl instanceof HTMLIFrameElement;
 
       if (focusedIframe) {
+        // Não rouba o foco do próprio iframe enquanto o usuário resolve desafios legítimos
+        // (ex.: Cloudflare Turnstile no SuperFlix); só recupera foco se uma aba externa abrir
+        const src = (focusedIframe.getAttribute('src') || '').toLowerCase();
+        if (src.includes('superflixapi')) {
+          return;
+        }
         lastPlayerActivityTs = now;
       }
 
-      if (now - lastPlayerActivityTs <= 1500) {
+      if (now - lastPlayerActivityTs <= 1500 && document.visibilityState === 'hidden') {
         for (const delay of [60, 180, 350]) {
           setTimeout(() => {
             try {

@@ -15,36 +15,46 @@ export default async function handler(req, res) {
     ? [
         { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/serie/${id}/${s}/${e}` },
         { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/serie/${id}/${s}/${e}` },
+        { id: 'warezcdn', dubbed: true, url: `https://embed.warezcdn.net/serie/${id}/${s}/${e}` },
         { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/tv/${id}/${s}/${e}` },
-        { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
-        { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/tv/${id}/${s}/${e}` },
+        { id: 'vidsrc_sh', dubbed: false, url: `https://vidsrc.sh/embed/tv?tmdb=${id}&season=${s}&episode=${e}` },
         { id: 'multiembed', dubbed: false, url: `https://multiembed.mov/?video_id=${id}&tmdb=1&s=${s}&e=${e}` },
-        { id: 'vidsrc', dubbed: false, url: `https://vidsrc.me/embed/tv?tmdb=${id}&season=${s}&episode=${e}` }
+        { id: 'twoembed', dubbed: false, url: `https://www.2embed.cc/embedtv/${id}&s=${s}&e=${e}` }
       ]
     : [
         { id: 'superflix', dubbed: true, url: `https://superflixapi.lat/filme/${id}` },
         { id: 'superflix_lat', dubbed: true, url: `https://superflixapi.boats/filme/${id}` },
+        { id: 'warezcdn', dubbed: true, url: `https://embed.warezcdn.net/filme/${id}` },
         { id: 'vidlink', dubbed: false, url: `https://vidlink.pro/movie/${id}` },
-        { id: 'vidsrc_xyz', dubbed: false, url: `https://vidsrc.xyz/embed/movie/${id}` },
-        { id: 'autoembed', dubbed: false, url: `https://player.autoembed.cc/embed/movie/${id}` },
+        { id: 'vidsrc_sh', dubbed: false, url: `https://vidsrc.sh/embed/movie?tmdb=${id}` },
         { id: 'multiembed', dubbed: false, url: `https://multiembed.mov/?video_id=${id}&tmdb=1` },
-        { id: 'vidsrc', dubbed: false, url: `https://vidsrc.me/embed/movie?tmdb=${id}` }
+        { id: 'twoembed', dubbed: false, url: `https://www.2embed.cc/embed/${id}` }
       ];
+
+  const PARKING_HOSTS = ['forsale.dynadot.com', 'ww17.warezcdn.net', 'sedoparking.com', 'dan.com', 'afternic.com'];
 
   const results = await Promise.all(
     serverTargets.map(async (target) => {
       const start = Date.now();
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2200);
+        const timeoutId = setTimeout(() => controller.abort(), 3200);
         const response = await fetch(target.url, {
-          method: 'HEAD',
+          method: 'GET',
+          redirect: 'follow',
           headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Referer': 'https://cn-spartan.pages.dev/'
           },
           signal: controller.signal
         }).finally(() => clearTimeout(timeoutId));
-        const ok = response.status >= 200 && response.status < 400;
+        const finalUrl = (response.url || '').toLowerCase();
+        const isParked = PARKING_HOSTS.some((h) => finalUrl.includes(h));
+        const xfo = (response.headers.get('x-frame-options') || '').toLowerCase();
+        const blocksIframe = xfo === 'deny' || xfo === 'sameorigin';
+        // 403 em datacenter/Cloudflare Worker é proteção anti-bot de IP (funciona normalmente no navegador do cliente)
+        const reachableStatus = (response.status >= 200 && response.status < 400) || response.status === 403;
+        const ok = reachableStatus && !isParked && !blocksIframe;
         return {
           id: target.id,
           dubbed: target.dubbed,

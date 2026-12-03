@@ -36,6 +36,11 @@ public/downloads/*.apk
 releases/
 media-src/
 android/local.properties
+android/app/build/
+android/build/
+android/.gradle/
+src-tauri/target/
+src-tauri/gen/schemas/
 local.properties
 .vercel
 .env*

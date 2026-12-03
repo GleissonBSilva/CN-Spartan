@@ -14,6 +14,7 @@ import { useAuthProfile } from '../../../hooks/useAuthProfile';
 import SubscriptionLockGate from '../../../components/SubscriptionLockGate';
 import { useScreenLimiter } from '../../../hooks/useScreenLimiter';
 import AudioSubtitleSelector from '../../../components/AudioSubtitleSelector';
+import { fetchApi } from '../../../lib/apiConfig';
 import {
   getPreferredAudioLang,
   setPreferredAudioLang,
@@ -21,7 +22,7 @@ import {
   normalizeLangBase,
 } from '../../../lib/mediaPreferences';
 
-// Servidores Spartan verificados e limpos (sem EmbedSu)
+// Servidores Spartan verificados e limpos
 const serverShortLabel = (srv) => {
   const m = /^SuperFlix.*BR (\d)/.exec(srv.name);
   return m ? `SuperFlix ${m[1]}` : srv.name.replace(/\s*\(.*\)/, '').trim();
@@ -41,35 +42,35 @@ const SERVERS = [
     url: (id, s, e) => `https://superflixapi.boats/serie/${id}/${s}/${e}`,
   },
   {
+    id: 'warezcdn',
+    isDubbed: true,
+    name: 'WarezCDN Séries (Dublado / Legendado)',
+    url: (id, s, e) => `https://embed.warezcdn.net/serie/${id}/${s}/${e}`,
+  },
+  {
     id: 'vidlink',
     isDubbed: false,
-    name: 'VidLink Séries (Original HD)',
+    name: 'VidLink Séries (Original / Multi-Legendas)',
     url: (id, s, e) =>
       `https://vidlink.pro/tv/${id}/${s}/${e}?autoplay=true&primaryColor=ef4444&secondaryColor=1f2937&icons=vid`,
   },
   {
-    id: 'vidsrc_xyz',
+    id: 'vidsrc_sh',
     isDubbed: false,
-    name: 'VidSrc XYZ',
-    url: (id, s, e) => `https://vidsrc.xyz/embed/tv?tmdb=${id}&season=${s}&episode=${e}`,
-  },
-  {
-    id: 'autoembed',
-    isDubbed: false,
-    name: 'AutoEmbed HD',
-    url: (id, s, e) => `https://player.autoembed.cc/embed/tv/${id}/${s}/${e}`,
+    name: 'VidSrc SH Séries (HD / Legendado)',
+    url: (id, s, e) => `https://vidsrc.sh/embed/tv?tmdb=${id}&season=${s}&episode=${e}`,
   },
   {
     id: 'multiembed',
     isDubbed: false,
-    name: 'MultiEmbed Séries',
+    name: 'MultiEmbed Séries (HD / Legendado)',
     url: (id, s, e) => `https://multiembed.mov/?video_id=${id}&tmdb=1&s=${s}&e=${e}`,
   },
   {
-    id: 'vidsrc',
+    id: 'twoembed',
     isDubbed: false,
-    name: 'VidSrc Me',
-    url: (id, s, e) => `https://vidsrc.me/embed/tv?tmdb=${id}&season=${s}&episode=${e}`,
+    name: '2Embed Séries (HD / Legendado)',
+    url: (id, s, e) => `https://www.2embed.cc/embedtv/${id}&s=${s}&e=${e}`,
   },
 ];
 
@@ -93,10 +94,13 @@ const VideoPlayer = ({
     const prefBase = normalizeLangBase(getPreferredAudioLang('pt-BR'));
     if (prefBase === 'en') {
       const origIdx = SERVERS.findIndex((s) => !s.isDubbed && healthMap[s.id] !== false);
-      return origIdx >= 0 ? origIdx : 2;
+      if (origIdx >= 0) return origIdx;
+    } else {
+      const dubIdx = SERVERS.findIndex((s) => s.isDubbed && healthMap[s.id] !== false);
+      if (dubIdx >= 0) return dubIdx;
     }
-    const dubIdx = SERVERS.findIndex((s) => s.isDubbed && healthMap[s.id] !== false);
-    return dubIdx >= 0 ? dubIdx : 0;
+    const anyOnlineIdx = SERVERS.findIndex((s) => healthMap[s.id] !== false);
+    return anyOnlineIdx >= 0 ? anyOnlineIdx : 0;
   }, []);
 
   const [sourceIdx, setSourceIdx] = useState(() => resolvePreferredServerIdx());
@@ -138,9 +142,34 @@ const VideoPlayer = ({
   }, [hasStarted]);
 
   useEffect(() => {
-    setSourceIdx(resolvePreferredServerIdx());
+    setSourceIdx(resolvePreferredServerIdx(serverHealthMap));
     setHasStarted(false);
     refreshProfile?.();
+
+    let cancelled = false;
+    const controller = new AbortController();
+    fetchApi(
+      `/api/check-servers?type=tv&id=${encodeURIComponent(String(tvId))}&s=${encodeURIComponent(String(season))}&e=${encodeURIComponent(String(episode))}`,
+      { signal: controller.signal }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.statusMap) return;
+        setServerHealthMap(data.statusMap);
+        setSourceIdx((currentIdx) => {
+          const currentSrv = SERVERS[currentIdx];
+          if (currentSrv && data.statusMap[currentSrv.id] === false) {
+            return resolvePreferredServerIdx(data.statusMap);
+          }
+          return currentIdx;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [tvId, season, episode, resolvePreferredServerIdx]);
 
   const canPlay = !isSuspended && !isExpired && (isAdmin || isActive);
@@ -221,34 +250,55 @@ const VideoPlayer = ({
     () => [
       { id: 'pt-BR-1', label: 'Português (Dublado 1)', lang: 'pt-BR' },
       { id: 'pt-BR-2', label: 'Português (Dublado 2)', lang: 'pt-BR' },
-      { id: 'original', label: 'Original', lang: 'en' },
+      { id: 'pt-BR-3', label: 'Português (WarezCDN)', lang: 'pt-BR' },
+      { id: 'original', label: 'Original / Legendado', lang: 'en' },
     ],
     []
   );
 
   const handleSelectAudio = (opt) => {
-    if (opt.id === 'pt-BR-1' || opt.id === 'pt-BR-2') {
+    if (opt.id === 'pt-BR-1' || opt.id === 'pt-BR-2' || opt.id === 'pt-BR-3') {
       setPreferredAudioLang('pt-BR');
-      const dubIdx = SERVERS.findIndex(
-        (s) => s.id === (opt.id === 'pt-BR-2' ? 'superflix_lat' : 'superflix')
+      const targetServerId =
+        opt.id === 'pt-BR-3'
+          ? 'warezcdn'
+          : opt.id === 'pt-BR-2'
+            ? 'superflix_lat'
+            : 'superflix';
+      const dubIdx = SERVERS.findIndex((s) => s.id === targetServerId);
+      const fallbackDubIdx = SERVERS.findIndex(
+        (s) => s.isDubbed && serverHealthMap[s.id] !== false
       );
-      const next = dubIdx >= 0 ? dubIdx : 0;
+      const next =
+        dubIdx >= 0 && serverHealthMap[targetServerId] !== false
+          ? dubIdx
+          : fallbackDubIdx >= 0
+            ? fallbackDubIdx
+            : Math.max(0, dubIdx);
       setSourceIdx(next);
       setHasStarted(true);
-      showToast('Áudio: Português (Dublado)');
+      showToast(`Áudio: ${SERVERS[next].name}`);
     } else {
       setPreferredAudioLang('original');
       const origIdx = SERVERS.findIndex((s) => !s.isDubbed && serverHealthMap[s.id] !== false);
-      const next = origIdx >= 0 ? origIdx : 2;
+      const anyOrigIdx = SERVERS.findIndex((s) => !s.isDubbed);
+      const next = origIdx >= 0 ? origIdx : anyOrigIdx >= 0 ? anyOrigIdx : 3;
       setSourceIdx(next);
       setHasStarted(true);
-      showToast('Áudio: Original');
+      showToast(`Áudio: ${SERVERS[next].name}`);
     }
   };
 
   const handleNextServer = (e) => {
     if (e) e.stopPropagation();
-    const next = (sourceIdx + 1) % SERVERS.length;
+    let next = (sourceIdx + 1) % SERVERS.length;
+    for (let i = 0; i < SERVERS.length; i++) {
+      const candidate = (sourceIdx + 1 + i) % SERVERS.length;
+      if (serverHealthMap[SERVERS[candidate].id] !== false) {
+        next = candidate;
+        break;
+      }
+    }
     setPreferredAudioLang(SERVERS[next].isDubbed ? 'pt-BR' : 'original');
     setSourceIdx(next);
     setHasStarted(true);
@@ -557,8 +607,16 @@ const VideoPlayer = ({
           <iframe
             key={`${tvId}-${season}-${episode}-${activeServer.id}`}
             src={iframeSrc}
+            referrerPolicy="no-referrer-when-downgrade"
             allowFullScreen
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write"
+            onError={() => {
+              setServerHealthMap((prev) => {
+                const updated = { ...prev, [activeServer.id]: false };
+                setSourceIdx(resolvePreferredServerIdx(updated));
+                return updated;
+              });
+            }}
             title={title || 'Player de Série'}
             className="w-full h-full border-0"
           />
@@ -624,11 +682,13 @@ const VideoPlayer = ({
             <AudioSubtitleSelector
               audioOptions={audioOptions}
               activeAudioId={
-                  activeServer.id === 'superflix_lat'
-                    ? 'pt-BR-2'
-                    : activeServer.isDubbed
-                      ? 'pt-BR-1'
-                      : 'original'
+                  activeServer.id === 'warezcdn'
+                    ? 'pt-BR-3'
+                    : activeServer.id === 'superflix_lat'
+                      ? 'pt-BR-2'
+                      : activeServer.isDubbed
+                        ? 'pt-BR-1'
+                        : 'original'
                 }
               onSelectAudio={handleSelectAudio}
               subtitleOptions={[]}

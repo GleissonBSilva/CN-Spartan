@@ -68,9 +68,10 @@ public class MainActivity extends BridgeActivity {
                 cookieManager.setAcceptThirdPartyCookies(webView, true);
             } catch (Exception ignored) {}
 
-            // ANTI-AD & ANTI-REDIRECT SHIELD NATIVO:
-            // Ativa suporte a múltiplas janelas para que window.open() e target="_blank"
-            // caiam obrigatoriamente no WebChromeClient.onCreateWindow, onde são bloqueados com 100% de sucesso!
+            // ANTI-AD & ANTI-REDIRECT SHIELD NATIVO COM SUPORTE A CHALLENGE LEGITIMO DO PLAYER:
+            // Mantém suporte a múltiplas janelas para interceptar window.open() e target="_blank"
+            // em WebChromeClient.onCreateWindow, permitindo apenas validações/tokens legítimos do player
+            // (ex: superflixapi / cloudflare) em segundo plano e descartando redirecionamentos de propaganda!
             settings.setSupportMultipleWindows(true);
             settings.setJavaScriptCanOpenWindowsAutomatically(false);
 
@@ -80,8 +81,105 @@ public class MainActivity extends BridgeActivity {
             webView.setWebChromeClient(new WebChromeClient() {
                 @Override
                 public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
-                    // Bloqueia silenciosamente popups sem criar novas WebViews na UI thread
-                    return false;
+                    if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                        return false;
+                    }
+                    final WebView challengeWebView = new WebView(MainActivity.this);
+                    WebSettings cs = challengeWebView.getSettings();
+                    cs.setJavaScriptEnabled(true);
+                    cs.setDomStorageEnabled(true);
+                    cs.setSupportMultipleWindows(true);
+                    cs.setJavaScriptCanOpenWindowsAutomatically(false);
+                    try {
+                        CookieManager cm = CookieManager.getInstance();
+                        cm.setAcceptCookie(true);
+                        cm.setAcceptThirdPartyCookies(challengeWebView, true);
+                    } catch (Exception ignored) {}
+
+                    final Runnable cleanupChallenge = new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                challengeWebView.stopLoading();
+                                challengeWebView.loadUrl("about:blank");
+                                challengeWebView.destroy();
+                            } catch (Exception ignored) {}
+                        }
+                    };
+
+                    // Encerra automaticamente a WebView auxiliar após validar o token (10s max)
+                    view.postDelayed(cleanupChallenge, 10000);
+
+                    challengeWebView.setWebChromeClient(new WebChromeClient() {
+                        @Override
+                        public void onCloseWindow(WebView window) {
+                            cleanupChallenge.run();
+                        }
+
+                        @Override
+                        public boolean onCreateWindow(WebView v, boolean d, boolean g, android.os.Message m) {
+                            return false;
+                        }
+                    });
+
+                    challengeWebView.setWebViewClient(new android.webkit.WebViewClient() {
+                        private boolean isAllowedChallengeUri(Uri uri) {
+                            if (uri == null) return false;
+                            String scheme = uri.getScheme();
+                            if ("about".equalsIgnoreCase(scheme)) return true;
+                            if (scheme == null || (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))) {
+                                return false;
+                            }
+                            String full = uri.toString().toLowerCase();
+                            if (StreamProxyWebViewClient.isBlockedAdUrl(full)) {
+                                return false;
+                            }
+                            String host = uri.getHost();
+                            if (host == null) return false;
+                            String h = host.toLowerCase();
+                            return h.contains("superflixapi")
+                                    || h.contains("cloudflare.com")
+                                    || h.contains("vidlink.pro")
+                                    || h.contains("vidsrc.")
+                                    || h.contains("multiembed.mov")
+                                    || h.contains("streamingnow.mov")
+                                    || h.contains("2embed.cc")
+                                    || h.contains("warezcdn.");
+                        }
+
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                            Uri target = req != null ? req.getUrl() : null;
+                            if (!isAllowedChallengeUri(target)) {
+                                cleanupChallenge.run();
+                                return true;
+                            }
+                            return false;
+                        }
+
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                            Uri target = url != null ? Uri.parse(url) : null;
+                            if (!isAllowedChallengeUri(target)) {
+                                cleanupChallenge.run();
+                                return true;
+                            }
+                            return false;
+                        }
+
+                        @Override
+                        public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                            Uri target = url != null ? Uri.parse(url) : null;
+                            if (!isAllowedChallengeUri(target)) {
+                                cleanupChallenge.run();
+                            }
+                        }
+                    });
+
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(challengeWebView);
+                    resultMsg.sendToTarget();
+                    return true;
                 }
 
                 @Override
@@ -218,6 +316,17 @@ public class MainActivity extends BridgeActivity {
             "juicyads", "trafficstars", "ero-advertising", "hubvisor"
         };
 
+        public static boolean isBlockedAdUrl(String urlStr) {
+            if (urlStr == null) return false;
+            String lower = urlStr.toLowerCase();
+            for (String adPattern : BLOCKED_AD_PATTERNS) {
+                if (lower.contains(adPattern)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public StreamProxyWebViewClient(Bridge bridge) {
             super(bridge);
         }
@@ -342,7 +451,8 @@ public class MainActivity extends BridgeActivity {
                         || host.contains("themoviedb.org") || host.contains("tmdb.org")
                         || host.contains("supabase.co") || host.contains("cloudflare.com")
                         || host.contains("superflixapi") || host.contains("vidlink.pro")
-                        || host.contains("multiembed.mov") || host.contains("embed.su")
+                        || host.contains("multiembed.mov") || host.contains("streamingnow.mov")
+                        || host.contains("2embed.cc") || host.contains("warezcdn.")
                         || host.contains("vidsrc")) {
                     return super.shouldInterceptRequest(view, request);
                 }
