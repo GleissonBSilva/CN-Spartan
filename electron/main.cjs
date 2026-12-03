@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, session, shell } = require('electron');
 const path = require('path');
 
 const APP_URL = 'https://cn-spartan.pages.dev';
@@ -7,7 +7,9 @@ const APP_ORIGIN = new URL(APP_URL).origin;
 // Único tipo de popup que será "validado" em segundo plano: o token do embed SuperFlix.
 // Qualquer outro destino (propaganda etc.) é simplesmente descartado.
 const EMBED_HOSTS = new Set(['superflixapi.boats', 'superflixapi.lat']);
-const VALIDATION_MS = 2000;
+const VALIDATION_MS = 6000;
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function validateEmbedToken(url) {
   const win = new BrowserWindow({
@@ -23,7 +25,7 @@ function validateEmbedToken(url) {
   });
   win.webContents.setAudioMuted(true);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.loadURL(url).catch(() => {});
+  win.loadURL(url, { userAgent: CHROME_UA }).catch(() => {});
   setTimeout(() => {
     if (!win.isDestroyed()) win.destroy();
   }, VALIDATION_MS);
@@ -82,11 +84,24 @@ function createWindow() {
     }
   });
 
-  win.loadURL(APP_URL);
+  win.loadURL(APP_URL, { userAgent: CHROME_UA });
   return win;
 }
 
 app.whenReady().then(() => {
+  const ses = session.defaultSession;
+  ses.setUserAgent(CHROME_UA);
+  // Remove a assinatura Electron/ e garante Referer nas requisições ao SuperFlix
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = details.requestHeaders;
+    headers['User-Agent'] = CHROME_UA;
+    try {
+      if (EMBED_HOSTS.has(new URL(details.url).hostname) && !headers['Referer']) {
+        headers['Referer'] = APP_URL + '/';
+      }
+    } catch {}
+    callback({ requestHeaders: headers });
+  });
   createWindow();
   globalShortcut.register('F11', () => {
     const win = BrowserWindow.getFocusedWindow();
